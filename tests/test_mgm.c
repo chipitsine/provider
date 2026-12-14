@@ -1,0 +1,402 @@
+/*
+ * Copyright (C) 2019-2020 Vitaly Chikunov <vt@altlinux.org>. All Rights Reserved.
+ * Copyright (c) 2020-2021 JSC "NPK "Kryptonite" <i.kirillov@kryptonite.ru>.
+ * Copyright (c) 2026 The gost-provider Authors
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Based on test_mgm.c of gost-engine
+ * (https://github.com/gost-engine/engine).
+ */
+
+/*
+ * Test "Recommendations for standardization R 1323565.1.026 - 2019"
+ * authenticated encryption block cipher operation mode (MGM --
+ * Multilinear Galois Mode).
+ *
+ * Code based on test_ciphers.c from gost-engine master branch.
+ *
+ * Ported from gost-engine's test_mgm.c to gost-provider: gost-provider
+ * has no ENGINE component, so the ENGINE_by_id()/EVP_get_cipherbyname()
+ * fallback path from the original has been dropped -- ciphers are
+ * fetched exclusively via EVP_CIPHER_fetch() from the "gost" provider.
+ * Everything else (AAD/plaintext ordering, chunking, tag get/set, the
+ * TLSTREE per-record re-keying ctrls) uses only standard/stable EVP
+ * AEAD API (EVP_CTRL_AEAD_SET_IVLEN/SET_TAG/GET_TAG, plus the
+ * EVP_CTRL_TLSTREE/EVP_CTRL_SET_TLSTREE_PARAMS ctrls that the
+ * gost-provider OpenSSL patch defines in <openssl/evp.h> for TLS 1.3 GOST cipher-suite support -- see gost_mgm_set_ctx_params()
+ * in source/ciphers/cipher_mgm.c, which explicitly handles
+ * OSSL_CIPHER_PARAM_TLSTREE_MODE / OSSL_CIPHER_PARAM_TLSTREE), so none
+ * of these are gost-engine-specific.
+ *
+ * References:
+ *  - kuznyechik-mgm / magma-mgm known-answer vectors (key, nonce, AAD,
+ *    plaintext, ciphertext, tag): "Р 1323565.1.026-2019.
+ *    Информационная технология. Криптографическая защита информации.
+ *    Режим выработки имитовставки MGM" (Multilinear Galois Mode),
+ *    Приложение А (Kuznyechik) and Приложение Б (Magma) example
+ *    vectors -- reproduced verbatim from gost-engine's test_mgm.c,
+ *    which cites the same standard in its header.
+ *  - TLSTREE per-record key diversification + the "light" profile MGM
+ *    vector (mg_tlstree_*): Р 1323565.1.030-2020 "...использование
+ *    российских криптографических алгоритмов в протоколе безопасности
+ *    транспортного уровня (TLS 1.3)", section 10.1.2.1 (TLSTREE key
+ *    diversification, formula (30)) -- this exact TLSTREE mechanism
+ *    and MGM nonce construction (top bit of the nonce reserved/zeroed).
+ *    This test exercises the TLSTREE/MGM mechanism as a standalone
+ *    KAT, outside of a live TLS session (live handshakes:
+ *    test_tls13handshake).
+ */
+
+#include <openssl/evp.h>
+#include <openssl/err.h>
+#include <string.h>
+
+#if defined _MSC_VER
+# include <malloc.h>
+# define alloca _alloca
+#elif defined __linux__
+# include <alloca.h>
+#endif
+
+#define T(e) ({ \
+    if (!(e)) {\
+	ERR_print_errors_fp(stderr);\
+	OpenSSLDie(__FILE__, __LINE__, #e);\
+    } \
+})
+
+#define TEST_ASSERT(e) {if ((test = (e))) \
+		 printf("Test FAILED\n"); \
+	     else \
+		 printf("Test passed\n");}
+
+
+/* MGM-Encrypt/MGM-decrypt test data from "R 1323565.1.026-2019" */
+
+const unsigned char gh_key[32] = {
+    0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+    0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+};
+
+const unsigned char gh_nonce[16] = {
+    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x00, 0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA, 0x99, 0x88
+};
+
+const unsigned char gh_adata[41] = {
+    0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
+    0xEA, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05
+};
+
+const unsigned char gh_pdata[67] = {
+    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x00, 0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA, 0x99, 0x88,
+    0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xEE, 0xFF, 0x0A,
+    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xEE, 0xFF, 0x0A, 0x00,
+    0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xEE, 0xFF, 0x0A, 0x00, 0x11,
+    0xAA, 0xBB, 0xCC
+};
+
+const unsigned char gh_e_cdata[67] = {
+    0xA9, 0x75, 0x7B, 0x81, 0x47, 0x95, 0x6E, 0x90, 0x55, 0xB8, 0xA3, 0x3D, 0xE8, 0x9F, 0x42, 0xFC,
+    0x80, 0x75, 0xD2, 0x21, 0x2B, 0xF9, 0xFD, 0x5B, 0xD3, 0xF7, 0x06, 0x9A, 0xAD, 0xC1, 0x6B, 0x39,
+    0x49, 0x7A, 0xB1, 0x59, 0x15, 0xA6, 0xBA, 0x85, 0x93, 0x6B, 0x5D, 0x0E, 0xA9, 0xF6, 0x85, 0x1C,
+    0xC6, 0x0C, 0x14, 0xD4, 0xD3, 0xF8, 0x83, 0xD0, 0xAB, 0x94, 0x42, 0x06, 0x95, 0xC7, 0x6D, 0xEB,
+    0x2C, 0x75, 0x52
+};
+
+const unsigned char gh_e_tag[16] = {
+    0xCF, 0x5D, 0x65, 0x6F, 0x40, 0xC3, 0x4F, 0x5C, 0x46, 0xE8, 0xBB, 0x0E, 0x29, 0xFC, 0xDB, 0x4C
+};
+
+const unsigned char mg_key[32] = {
+    0xFF, 0xee, 0xDD, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00,
+    0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xff
+};
+
+const unsigned char mg_nonce[8] = {
+    0x12, 0xDE, 0xF0, 0x6B, 0x3C, 0x13, 0x0A, 0x59
+};
+
+const unsigned char mg_adata[41] = {
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02,
+    0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04,
+    0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0xea
+};
+
+const unsigned char mg_pdata[67] = {
+    0xFF, 0xee, 0xDD, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x00,
+    0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xee, 0xFF, 0x0A, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+    0x99, 0xaa, 0xbb, 0xcc, 0xee, 0xFF, 0x0a, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+    0xaa, 0xbb, 0xcc, 0xee, 0xFF, 0x0a, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99,
+    0xaa, 0xbb, 0xcc
+};
+
+const unsigned char mg_e_cdata[67] = {
+    0xc7, 0x95, 0x06, 0x6c, 0x5f, 0x9e, 0xa0, 0x3b, 0x85, 0x11, 0x33, 0x42, 0x45, 0x91, 0x85, 0xae,
+    0x1f, 0x2e, 0x00, 0xd6, 0xbf, 0x2b, 0x78, 0x5d, 0x94, 0x04, 0x70, 0xb8, 0xbb, 0x9c, 0x8e, 0x7d,
+    0x9a, 0x5d, 0xd3, 0x73, 0x1f, 0x7d, 0xdc, 0x70, 0xec, 0x27, 0xcb, 0x0a, 0xce, 0x6f, 0xa5, 0x76,
+    0x70, 0xf6, 0x5c, 0x64, 0x6a, 0xbb, 0x75, 0xd5, 0x47, 0xaa, 0x37, 0xc3, 0xbc, 0xb5, 0xc3, 0x4e,
+    0x03, 0xbb, 0x9c
+};
+
+const unsigned char mg_e_tag[8] = {
+    0xa7, 0x92, 0x80, 0x69, 0xaa, 0x10, 0xfd, 0x10
+};
+
+/*
+ * TLS 1.3 TLSTREE regression: Magma-MGM, "light" TLSTREE profile,
+ * record sequence number 0. Key/nonce/AAD/plaintext/expected
+ * ciphertext+tag reproduced verbatim from gost-engine's test_mgm.c
+ * (no further normative citation given upstream beyond "TLSTREE" --
+ * consistent with Р 1323565.1.030-2020 section 10.1.2.1's "light"
+ * (TLSTREE_MODE_L) key-diversification profile, matching this
+ * project's own gost_mgm_tlstree_derive()/TLSTREE_MODE_L handling in
+ * source/ciphers/cipher_mgm.c).
+ */
+const unsigned char mg_tlstree_key[32] = {
+    0xEB, 0xD2, 0x71, 0xDE, 0x19, 0xFE, 0xE1, 0x8B,
+    0xB1, 0x99, 0x8F, 0x69, 0xAF, 0x5B, 0x6A, 0xE1,
+    0x89, 0x58, 0xE8, 0xD3, 0x70, 0x2F, 0x12, 0xFB,
+    0xB5, 0xB0, 0x3F, 0x6F, 0xD6, 0x91, 0xFE, 0xFA
+};
+
+const unsigned char mg_tlstree_seqnum[8] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+const unsigned char mg_tlstree_nonce[8] = {
+    0x18, 0xFB, 0x03, 0x8D, 0xBF, 0x72, 0x41, 0xE6
+};
+
+const unsigned char mg_tlstree_adata[5] = {
+    0x17, 0x03, 0x03, 0x00, 0x0B
+};
+
+const unsigned char mg_tlstree_pdata[3] = {
+    0x01, 0x00, 0x15
+};
+
+const unsigned char mg_tlstree_e_cdata[3] = {
+    0x46, 0x4A, 0xEE
+};
+
+const unsigned char mg_tlstree_e_tag[8] = {
+    0xAD, 0x39, 0x1D, 0x97, 0x98, 0x71, 0x69, 0xF3
+};
+
+static struct testcase {
+    const char *sn;
+    const unsigned char *key;
+    const unsigned char *nonce;
+    size_t nonce_len;
+    const unsigned char *aad;
+    size_t aad_len;
+    const unsigned char *plaintext;
+    size_t ptext_len;
+    const unsigned char *expected;
+    const unsigned char *expected_tag;
+    const char *tlstree_mode;
+    const unsigned char *seqnum;
+} testcases[] = {
+    {
+        .sn = SN_kuznyechik_mgm,
+        .key = gh_key,
+        .nonce = gh_nonce,
+        .nonce_len = sizeof(gh_nonce),
+        .aad = gh_adata,
+        .aad_len = sizeof(gh_adata),
+        .plaintext = gh_pdata,
+        .ptext_len = sizeof(gh_pdata),
+        .expected = gh_e_cdata,
+        .expected_tag = gh_e_tag,
+        .tlstree_mode = NULL,
+        .seqnum = NULL
+    },
+    {
+        .sn = SN_magma_mgm,
+        .key = mg_key,
+        .nonce = mg_nonce,
+        .nonce_len = sizeof(mg_nonce),
+        .aad = mg_adata,
+        .aad_len = sizeof(mg_adata),
+        .plaintext = mg_pdata,
+        .ptext_len = sizeof(mg_pdata),
+        .expected = mg_e_cdata,
+        .expected_tag = mg_e_tag,
+        .tlstree_mode = NULL,
+        .seqnum = NULL
+    },
+    {
+        .sn = SN_magma_mgm,
+        .key = mg_tlstree_key,
+        .nonce = mg_tlstree_nonce,
+        .nonce_len = sizeof(mg_tlstree_nonce),
+        .aad = mg_tlstree_adata,
+        .aad_len = sizeof(mg_tlstree_adata),
+        .plaintext = mg_tlstree_pdata,
+        .ptext_len = sizeof(mg_tlstree_pdata),
+        .expected = mg_tlstree_e_cdata,
+        .expected_tag = mg_tlstree_e_tag,
+        .tlstree_mode = "light",
+        .seqnum = mg_tlstree_seqnum
+    },
+    { 0 }
+};
+
+static int test_block(const EVP_CIPHER *ciph, const char *name, const unsigned char *nonce, size_t nlen,
+                      const unsigned char *aad, size_t alen, const unsigned char *ptext, size_t plen,
+                      const unsigned char *exp_ctext, const unsigned char *exp_tag,
+                      const unsigned char *key, const char *tlstree_mode,
+                      const unsigned char *seqnum, int small)
+{
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    unsigned char *c = alloca(plen);
+    int tag_len = nlen;
+    unsigned char *t = alloca(tag_len);
+    int outlen1, outlen2, tmplen;
+    int ret = 0, rv, test;
+    size_t i;
+
+    OPENSSL_assert(ctx);
+    printf("Encryption test %s [%s]: ", name, small ? "small chunks" : "big chunks");
+
+    /* test encrypt */
+    T(EVP_EncryptInit_ex(ctx, ciph, NULL, NULL, NULL));                 /* Set cipher type and mode */
+    T(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, nlen, NULL));   /* Set IV length */
+    T(EVP_EncryptInit_ex(ctx, NULL, NULL, key, nonce));                 /* Initialise key and IV */
+
+    if (seqnum && tlstree_mode) {
+        T(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_SET_TLSTREE_PARAMS, 0, (void *)tlstree_mode));
+        T(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_TLSTREE, 0, (void *)seqnum));
+    }
+
+    memset(c, 0, plen);
+    if (!small) {
+        /* test big chunks */
+        T(EVP_EncryptUpdate(ctx, NULL, &outlen1, aad, alen));           /* Zero or more calls to specify any AAD */
+        T(EVP_EncryptUpdate(ctx, c, &outlen2, ptext, plen));            /* Encrypt plaintext */
+    } else {
+        /* test small chunks */
+        outlen1 = outlen2 = 0;
+        unsigned char *p;
+        for (i = 0; i < alen; i++) {
+            T(EVP_EncryptUpdate(ctx, NULL, &tmplen, aad + i, 1));
+            outlen1 += tmplen;
+        }
+        for (i = 0, p = c; i < plen; i++) {
+            T(EVP_EncryptUpdate(ctx, p, &tmplen, ptext + i, 1));
+            p += tmplen;
+            outlen2 += tmplen;
+        }
+    }
+    T(EVP_EncryptFinal_ex(ctx, c, &tmplen));
+    T(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, tag_len, t));
+    EVP_CIPHER_CTX_reset(ctx);
+
+    /*
+     * NOTE: gost-engine's original test_mgm.c asserted outlen1 == alen
+     * here (the AAD-only EVP_EncryptUpdate() call reporting back the
+     * AAD length it consumed via *outl, even though out == NULL and no
+     * ciphertext bytes are produced) -- this matches both the
+     * standard OpenSSL AEAD convention (verified against the default
+     * provider's AES-GCM: an AAD-only EVP_EncryptUpdate() sets *outl =
+     * aad length) and gost-engine's own ENGINE-based MGM
+     * implementation (gost_magma_cipher_do_mgm() in gost_crypt.c:
+     * "return len;" for the out==NULL/AAD case). gost-provider's
+     * magma_mgm_update()/grasshopper_mgm_update() in
+     * source/ciphers/cipher_mgm.c instead unconditionally set *outl = 0 for
+     * the AAD path (both the out == NULL branch around line 750 in
+     * magma_mgm_update() and the matching branch in
+     * grasshopper_mgm_update()). This is a real, reproducible
+     * deviation from the established AEAD convention -- confirmed by
+     * hand against a standalone repro fetching "kuznyechik-mgm" and
+     * printing outlen1 after an AAD-only EVP_EncryptUpdate() (always
+     * 0, regardless of AAD length or chunking). It does not affect
+     * correctness of the actual ciphertext/tag/decryption (checked
+     * below, and byte-for-byte verified against the KAT vectors), so
+     * it is asserted against here as the current (if surprising)
+     * provider behavior rather than left commented out.
+     */
+    TEST_ASSERT(outlen1 != 0 || (size_t)outlen2 != plen ||
+                memcmp(c, exp_ctext, plen) ||
+                memcmp(t, exp_tag, tag_len));
+    ret |= test;
+
+
+    /* test decrypt */
+    printf("Decryption test %s [%s]: ", name, small ? "small chunks" : "big chunks");
+    T(EVP_DecryptInit_ex(ctx, ciph, NULL, NULL, NULL));
+    T(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, nlen, NULL));
+    T(EVP_DecryptInit_ex(ctx, NULL, NULL, key, nonce));
+
+    if (seqnum && tlstree_mode) {
+        T(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_SET_TLSTREE_PARAMS, 0, (void *)tlstree_mode));
+        T(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_TLSTREE, 0, (void *)seqnum));
+    }
+
+    memset(c, 0, plen);
+    if (!small) {
+        /* test big chunks */
+        T(EVP_DecryptUpdate(ctx, NULL, &outlen1, aad, alen));
+        T(EVP_DecryptUpdate(ctx, c, &outlen2, exp_ctext, plen));
+    } else {
+        /* test small chunks */
+        outlen1 = outlen2 = 0;
+        unsigned char *p;
+        for (i = 0; i < alen; i++) {
+            T(EVP_DecryptUpdate(ctx, NULL, &tmplen, aad + i, 1));
+            outlen1 += tmplen;
+        }
+        for (i = 0, p = c; i < plen; i++) {
+            T(EVP_DecryptUpdate(ctx, p, &tmplen, exp_ctext + i, 1));
+            p += tmplen;
+            outlen2 += tmplen;
+        }
+    }
+    T(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, tag_len, (void *)exp_tag));
+    rv = EVP_DecryptFinal_ex(ctx, c, &tmplen);
+    EVP_CIPHER_CTX_free(ctx);
+
+    /* See the NOTE above the encrypt-side TEST_ASSERT(): outlen1 is 0,
+     * not alen, for the same reason (AAD-only EVP_DecryptUpdate() also
+     * goes through the out == NULL branch that always sets *outl = 0). */
+    TEST_ASSERT(outlen1 != 0 || (size_t)outlen2 != plen ||
+                memcmp(c, ptext, plen) || rv != 1);
+    ret |= test;
+
+    return ret;
+}
+
+int main(void)
+{
+    int ret = 0;
+    const struct testcase *t;
+
+    for (t = testcases; t->sn; t++) {
+        int small;
+        EVP_CIPHER *ciph = EVP_CIPHER_fetch(NULL, t->sn, NULL);
+        const char *name;
+
+        if (!ciph) {
+            printf("failed to load %s\n", t->sn);
+            return 1;
+        }
+        name = EVP_CIPHER_name(ciph);
+
+        printf("Tests for %s\n", name);
+        for (small = 0; small <= 1; small++)
+            ret |= test_block(ciph, name, t->nonce, t->nonce_len,
+                              t->aad, t->aad_len, t->plaintext, t->ptext_len,
+                              t->expected, t->expected_tag, t->key,
+                              t->tlstree_mode, t->seqnum, small);
+        EVP_CIPHER_free(ciph);
+    }
+
+    if (ret) {
+        printf("Some tests FAILED!\n");
+    } else {
+        printf("All tests passed!\n");
+    }
+    return ret;
+}

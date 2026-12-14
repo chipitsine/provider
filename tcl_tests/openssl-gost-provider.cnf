@@ -1,0 +1,19 @@
+openssl_conf = openssl_def
+
+[openssl_def]
+providers = provider_sect
+
+[provider_sect]
+default = default_sect
+gostprov = gost_sect
+
+[default_sect]
+activate = 1
+
+# module: the provider module, looked up in OPENSSL_MODULES; the file name
+# needs its suffix (a bare "gost" is not found). identity "gostprov" is the
+# tcl test-target label (get_test_target_name.tcl, ossltest.tcl).
+[gost_sect]
+activate = 1
+module = gost.so
+identity = gostprov

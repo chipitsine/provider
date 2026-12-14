@@ -1,0 +1,19 @@
+gost-provider
+Copyright (c) 2026 The gost-provider Authors (see AUTHORS.md)
+
+This product is licensed under the Apache License 2.0 (see LICENSE).
+
+It includes code from the following projects. Each file taken from or
+based on another project names its origin in its header and keeps the
+original copyright notices.
+
+gost-engine (https://github.com/gost-engine/engine)
+  Apache License 2.0.
+
+ECCKiila (https://gitlab.com/nisec/ecckiila)
+  MIT License; full text in each file.
+  source/ec/ecckiila/*.c (generated code, via gost-engine)
+
+mingw-w64 runtime getopt (via gost-engine)
+  ISC and 2-clause BSD licenses; full text in the file.
+  apps/getopt.h

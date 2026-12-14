@@ -1,0 +1,18 @@
+# OpenSSL config used by the "*-with-provider" test binaries (see
+# TEST_ENVIRONMENT_PROVIDER in CMakeLists.txt). Activates the GOST
+# provider (built as tests run, module name "gost") alongside the
+# default provider.
+openssl_conf = openssl_def
+
+[openssl_def]
+providers = provider_sect
+
+[provider_sect]
+default = default_sect
+gost = gost_sect
+
+[default_sect]
+activate = 1
+
+[gost_sect]
+activate = 1

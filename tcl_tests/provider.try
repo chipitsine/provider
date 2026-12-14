@@ -1,0 +1,113 @@
+#!/usr/bin/tclsh
+
+lappend auto_path [file dirname [info script]]
+package require ossltest
+
+cd $::test::dir 
+start_tests "Проверка алгоритмов GOST в провайдере"
+
+test "Проверка наличия алгоритмов GOST в провайдере" {
+    set output [openssl "list --cipher-algorithms"]
+
+    set output_lines {}
+    foreach line [split $output \n] {
+        lappend output_lines [string trim $line]
+    }
+
+    # Debug output
+    log "Total lines in cipher-algorithms output: [llength $output_lines]"
+
+    # Look for GOST algorithms (try both provider names: gostprov and gost)
+    set gost_lines {}
+    foreach line $output_lines {
+        if {[string match {*@ gost*} $line]} {
+            lappend gost_lines $line
+        }
+    }
+
+    log "Found [llength $gost_lines] lines with GOST provider"
+    foreach line $gost_lines {
+        log "  GOST line: $line"
+    }
+
+    if {[llength $gost_lines] == 0} {
+        puts stderr "\n========== DIAGNOSTIC OUTPUT =========="
+        puts stderr "Full openssl list --cipher-algorithms output:"
+        puts stderr "=========================================="
+        puts stderr "$output"
+        puts stderr "=========================================="
+        puts stderr ""
+        puts stderr "Environment variables check:"
+        if {[info exists ::env(OPENSSL_CONF)]} {
+            puts stderr "  OPENSSL_CONF=$::env(OPENSSL_CONF)"
+        } else {
+            puts stderr "  OPENSSL_CONF is not set"
+        }
+        if {[info exists ::env(OPENSSL_MODULES)]} {
+            puts stderr "  OPENSSL_MODULES=$::env(OPENSSL_MODULES)"
+        } else {
+            puts stderr "  OPENSSL_MODULES is not set"
+        }
+        if {[info exists ::env(PROVIDER_DIR)]} {
+            puts stderr "  PROVIDER_DIR=$::env(PROVIDER_DIR)"
+        } else {
+            puts stderr "  PROVIDER_DIR is not set"
+        }
+        puts stderr "=========================================="
+        error "Алгоритмы GOST не найдены в выводе --cipher-algorithms"
+    }
+
+    set expected_algs {
+        "GOST 28147-89"
+        "gost89"
+        "kuznyechik-ctr-acpkm-omac"
+        "kuznyechik-ctr-acpkm"
+        "magma-ctr-acpkm"
+        "magma-ctr-acpkm-omac"
+        "gost89-cnt"
+        "gost89-cnt-12"
+        "gost89-cbc"
+        "kuznyechik-ecb"
+        "kuznyechik-cbc"
+        "kuznyechik-cfb"
+        "kuznyechik-ofb"
+        "kuznyechik-ctr"
+        "magma-cbc"
+        "magma-ctr"
+        "magma-mgm"
+        "kuznyechik-mgm"
+    }
+
+    set missing {}
+    foreach alg $expected_algs {
+        set found 0
+        foreach line $gost_lines {
+            if {[string match "*$alg*" $line]} {
+                set found 1
+                break
+            }
+        }
+        if {!$found} {
+            lappend missing $alg
+        }
+    }
+
+    if {[llength $missing]} {
+        puts stderr "\n========== MISSING ALGORITHMS =========="
+        puts stderr "Отсутствуют алгоритмы:"
+        foreach alg $missing {
+            puts stderr "  $alg"
+        }
+        puts stderr ""
+        puts stderr "Найдены строки @ gost*:"
+        foreach line $gost_lines {
+            puts stderr "  $line"
+        }
+        puts stderr "=========================================="
+        error "В выводе --cipher-algorithms нет [llength $missing] алгоритмов GOST: [join $missing {, }]"
+    }
+
+    log "✓ All expected GOST algorithms found"
+} 0
+
+end_tests

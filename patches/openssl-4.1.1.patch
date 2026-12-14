@@ -1,0 +1,2135 @@
+diff --git a/apps/ts.c b/apps/ts.c
+index 4d5016f..290758b 100644
+--- a/apps/ts.c
++++ b/apps/ts.c
+@@ -311,7 +311,8 @@ int ts_main(int argc, char **argv)
+     if (!app_RAND_load())
+         goto end;
+ 
+-    if (digestname == NULL)
++    /* For -reply the signer_digest config file option is the default */
++    if (digestname == NULL && mode == OPT_QUERY)
+         digestname = "sha256";
+     if (!opt_md(digestname, &md))
+         goto opthelp;
+@@ -736,8 +737,16 @@ static TS_RESP *create_response(CONF *conf, const char *section,
+     if (md) {
+         if (!TS_RESP_CTX_set_signer_digest(resp_ctx, md))
+             goto end;
+-    } else if (!TS_CONF_set_signer_digest(conf, section, NULL, resp_ctx)) {
+-        goto end;
++    } else {
++        /* Without signer_digest the response is signed with SHA-256 */
++        int has_signer_digest;
++
++        ERR_set_mark();
++        has_signer_digest = NCONF_get_string(conf, section, "signer_digest") != NULL;
++        ERR_pop_to_mark();
++        if (has_signer_digest
++            && !TS_CONF_set_signer_digest(conf, section, NULL, resp_ctx))
++            goto end;
+     }
+ 
+     if (!TS_CONF_set_ess_cert_id_digest(conf, section, resp_ctx))
+diff --git a/crypto/asn1/x_algor.c b/crypto/asn1/x_algor.c
+index 4d7e5f6..c1f0c36 100644
+--- a/crypto/asn1/x_algor.c
++++ b/crypto/asn1/x_algor.c
+@@ -14,6 +14,7 @@
+ #include <openssl/err.h>
+ #include "crypto/asn1.h"
+ #include "crypto/evp.h"
++#include "internal/sizes.h"
+ 
+ ASN1_SEQUENCE(X509_ALGOR) = {
+     ASN1_SIMPLE(X509_ALGOR, algorithm, ASN1_OBJECT),
+@@ -215,3 +216,31 @@ err:
+     X509_ALGOR_free(algtmp);
+     return *palg != NULL;
+ }
++
++/*
++ * Set |alg| to the DER AlgorithmIdentifier a provided key returns as the key
++ * parameter |name|. Returns 1 if set, 0 if the key has no such parameter and
++ * -1 on error.
++ */
++int ossl_x509_algor_from_pkey_param(X509_ALGOR *alg, const EVP_PKEY *pkey,
++    const char *name)
++{
++    unsigned char buf[OSSL_MAX_ALGORITHM_ID_SIZE];
++    const unsigned char *p = buf;
++    size_t len;
++    X509_ALGOR *tmp;
++    int ret;
++
++    if (!evp_pkey_is_provided(pkey))
++        return 0;
++    ERR_set_mark();
++    ret = EVP_PKEY_get_octet_string_param(pkey, name, buf, sizeof(buf), &len);
++    ERR_pop_to_mark();
++    if (!ret)
++        return 0;
++    if ((tmp = d2i_X509_ALGOR(NULL, &p, (long)len)) == NULL)
++        return -1;
++    ret = X509_ALGOR_copy(alg, tmp) ? 1 : -1;
++    X509_ALGOR_free(tmp);
++    return ret;
++}
+diff --git a/crypto/cms/build.info b/crypto/cms/build.info
+index 9ff76c8..2f7a8ef 100644
+--- a/crypto/cms/build.info
++++ b/crypto/cms/build.info
+@@ -2,4 +2,5 @@ LIBS=../../libcrypto
+ SOURCE[../../libcrypto]= \
+         cms_lib.c cms_asn1.c cms_att.c cms_io.c cms_smime.c cms_err.c \
+         cms_sd.c cms_dd.c cms_cd.c cms_env.c cms_enc.c cms_ess.c \
+-        cms_pwri.c cms_kari.c cms_rsa.c cms_dh.c cms_ec.c cms_kem.c cms_kemri.c
++        cms_pwri.c cms_kari.c cms_rsa.c cms_dh.c cms_ec.c cms_kem.c cms_kemri.c \
++        cms_prov.c
+diff --git a/crypto/cms/cms_enc.c b/crypto/cms/cms_enc.c
+index 087a7fe..4e62300 100644
+--- a/crypto/cms/cms_enc.c
++++ b/crypto/cms/cms_enc.c
+@@ -276,12 +276,72 @@ int CMS_EncryptedData_set1_key(CMS_ContentInfo *cms, const EVP_CIPHER *ciph,
+         ossl_cms_get0_cmsctx(cms));
+ }
+ 
++/*
++ * As for EnvelopedData: a cipher with MAC (EVP_CIPH_FLAG_CIPHER_WITH_MAC)
++ * takes its MAC from, or adds it to, the unprotected attributes.
++ */
++static int cms_enc_process_unprotected(BIO *cbio,
++    STACK_OF(X509_ATTRIBUTE) **attrs)
++{
++    EVP_CIPHER_CTX *ctx = NULL;
++    int encrypt;
++
++    BIO_get_cipher_ctx(cbio, &ctx);
++    if ((EVP_CIPHER_get_flags(EVP_CIPHER_CTX_get0_cipher(ctx))
++            & EVP_CIPH_FLAG_CIPHER_WITH_MAC)
++        == 0)
++        return 1;
++    encrypt = EVP_CIPHER_CTX_is_encrypting(ctx);
++    if (encrypt && *attrs == NULL
++        && (*attrs = sk_X509_ATTRIBUTE_new_null()) == NULL) {
++        ERR_raise(ERR_LIB_CMS, ERR_R_CRYPTO_LIB);
++        return 0;
++    }
++    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_PROCESS_UNPROTECTED, encrypt,
++            *attrs)
++        <= 0) {
++        ERR_raise(ERR_LIB_CMS, CMS_R_CTRL_FAILURE);
++        return 0;
++    }
++    return 1;
++}
++
+ BIO *ossl_cms_EncryptedData_init_bio(const CMS_ContentInfo *cms)
+ {
+     CMS_EncryptedData *enc = cms->d.encryptedData;
++    BIO *contentBio;
++    /*
++     * Decryption when no cipher is set. Test it before init_bio(): with a
++     * key it clears the cipher once encryption is set up (so that later
++     * calls decrypt), and the MAC must not be asked for before the data.
++     */
++    int decrypt = enc->encryptedContentInfo->cipher == NULL;
+ 
+     if (enc->encryptedContentInfo->cipher && enc->unprotectedAttrs)
+         enc->version = 2;
+-    return ossl_cms_EncryptedContent_init_bio(enc->encryptedContentInfo,
++    contentBio = ossl_cms_EncryptedContent_init_bio(enc->encryptedContentInfo,
+         ossl_cms_get0_cmsctx(cms), 0);
++    if (contentBio != NULL && decrypt
++        && !cms_enc_process_unprotected(contentBio, &enc->unprotectedAttrs)) {
++        BIO_free(contentBio);
++        return NULL;
++    }
++    return contentBio;
++}
++
++int ossl_cms_EncryptedData_final(CMS_ContentInfo *cms, BIO *chain)
++{
++    CMS_EncryptedData *enc = cms->d.encryptedData;
++    BIO *mbio = BIO_find_type(chain, BIO_TYPE_CIPHER);
++
++    if (mbio == NULL) {
++        ERR_raise(ERR_LIB_CMS, CMS_R_CONTENT_NOT_FOUND);
++        return 0;
++    }
++    if (!cms_enc_process_unprotected(mbio, &enc->unprotectedAttrs))
++        return 0;
++    /* RFC 5652 section 8: version 2 when unprotectedAttrs is present */
++    if (enc->unprotectedAttrs != NULL)
++        enc->version = 2;
++    return 1;
+ }
+diff --git a/crypto/cms/cms_env.c b/crypto/cms/cms_env.c
+index d9ea9bd..824dd33 100644
+--- a/crypto/cms/cms_env.c
++++ b/crypto/cms/cms_env.c
+@@ -144,6 +144,10 @@ int ossl_cms_env_asn1_ctrl(CMS_RecipientInfo *ri, int cmd)
+     else if (EVP_PKEY_is_a(pkey, "RSA"))
+         return ossl_cms_rsa_envelope(ri, cmd);
+ 
++    /* Key agreement described by the provider itself, see cms_prov.c */
++    if (ri->type == CMS_RECIPINFO_AGREE && ossl_cms_prov_kari_supported(ri))
++        return ossl_cms_prov_kari_envelope(ri, cmd);
++
+     /* Something else? We'll give engines etc a chance to handle this */
+     if (pkey->ameth == NULL || pkey->ameth->pkey_ctrl == NULL)
+         return 1;
+@@ -432,7 +436,8 @@ CMS_RecipientInfo *CMS_add1_recipient(CMS_ContentInfo *cms, X509 *recip,
+         goto err;
+     }
+ 
+-    switch (ossl_cms_pkey_get_ri_type(pk)) {
++    switch ((flags & CMS_KEY_AGREE) != 0 ? CMS_RECIPINFO_AGREE
++                                         : ossl_cms_pkey_get_ri_type(pk)) {
+ 
+     case CMS_RECIPINFO_TRANS:
+         if (!cms_RecipientInfo_ktri_init(ri, recip, pk, flags, ctx))
+@@ -567,6 +572,9 @@ static int cms_RecipientInfo_ktri_encrypt(const CMS_ContentInfo *cms,
+             goto err;
+     }
+ 
++    if (!ossl_cms_prov_ktri_encrypt(ri, pctx, ec->contentEncryptionAlgorithm))
++        goto err;
++
+     if (EVP_PKEY_encrypt(pctx, NULL, &eklen, ec->key, ec->keylen) <= 0)
+         goto err;
+ 
+@@ -646,7 +654,8 @@ static int cms_RecipientInfo_ktri_decrypt(CMS_ContentInfo *cms,
+     if (EVP_PKEY_decrypt_init(ktri->pctx) <= 0)
+         goto err;
+ 
+-    if (!ossl_cms_env_asn1_ctrl(ri, 1))
++    if (!ossl_cms_env_asn1_ctrl(ri, 1)
++        || !ossl_cms_prov_ktri_decrypt(ri, ktri->pctx))
+         goto err;
+ 
+     if (evp_pkey_decrypt_alloc(ktri->pctx, &ek, &eklen, fixlen,
+@@ -1476,8 +1485,11 @@ int ossl_cms_pkey_is_ri_type_supported(EVP_PKEY *pk, int ri_type)
+     supportedRiType = ossl_cms_pkey_get_ri_type(pk);
+     if (supportedRiType < 0)
+         return 0;
++    if (supportedRiType == ri_type)
++        return 1;
+ 
+-    return (supportedRiType == ri_type);
++    /* A provider key may support key agreement as well, see cms_prov.c */
++    return ri_type == CMS_RECIPINFO_AGREE && ossl_cms_prov_pkey_kari_supported(pk);
+ }
+ 
+ int ossl_cms_RecipientInfo_wrap_init(CMS_RecipientInfo *ri,
+diff --git a/crypto/cms/cms_kari.c b/crypto/cms/cms_kari.c
+index 3e40691..710daf7 100644
+--- a/crypto/cms/cms_kari.c
++++ b/crypto/cms/cms_kari.c
+@@ -384,11 +384,18 @@ int ossl_cms_RecipientInfo_kari_init(CMS_RecipientInfo *ri, X509 *recip,
+         /* Create ephemeral key */
+         if (!cms_kari_create_ephemeral_key(kari, recipPubKey))
+             return 0;
++    } else if (originator == NULL) {
++        /*
++         * Static originator key without a certificate: its public key is
++         * sent as originatorKey, as for an ephemeral key.
++         */
++        if (!cms_kari_set_originator_private_key(kari, originatorPrivKey))
++            return 0;
+     } else {
+         /* Use originator key */
+         CMS_OriginatorIdentifierOrKey *oik = ri->d.kari->originator;
+ 
+-        if (originatorPrivKey == NULL || originator == NULL)
++        if (originatorPrivKey == NULL)
+             return 0;
+ 
+         if (flags & CMS_USE_ORIGINATOR_KEYID) {
+@@ -455,7 +462,8 @@ int ossl_cms_RecipientInfo_kari_encrypt(const CMS_ContentInfo *cms,
+         return 0;
+     }
+     /* Initialise KDF algorithm */
+-    if (!ossl_cms_env_asn1_ctrl(ri, 0))
++    if (!ossl_cms_prov_kari_set_cipher(ri, ec->contentEncryptionAlgorithm)
++        || !ossl_cms_env_asn1_ctrl(ri, 0))
+         return 0;
+     /* For each rek, derive KEK, encrypt CEK */
+     for (i = 0; i < sk_CMS_RecipientEncryptedKey_num(reks); i++) {
+diff --git a/crypto/cms/cms_lib.c b/crypto/cms/cms_lib.c
+index 11aac86..a6a9ff3 100644
+--- a/crypto/cms/cms_lib.c
++++ b/crypto/cms/cms_lib.c
+@@ -237,11 +237,13 @@ int ossl_cms_DataFinal(CMS_ContentInfo *cms, BIO *cmsbio, BIO *data,
+     switch (OBJ_obj2nid(cms->contentType)) {
+ 
+     case NID_pkcs7_data:
+-    case NID_pkcs7_encrypted:
+     case NID_id_smime_ct_compressedData:
+         /* Nothing to do */
+         return 1;
+ 
++    case NID_pkcs7_encrypted:
++        return ossl_cms_EncryptedData_final(cms, cmsbio);
++
+     case NID_pkcs7_enveloped:
+         return ossl_cms_EnvelopedData_final(cms, cmsbio);
+ 
+diff --git a/crypto/cms/cms_local.h b/crypto/cms/cms_local.h
+index 0b1f548..680ead3 100644
+--- a/crypto/cms/cms_local.h
++++ b/crypto/cms/cms_local.h
+@@ -493,6 +493,7 @@ int ossl_cms_set1_keyid(ASN1_OCTET_STRING **pkeyid, X509 *cert);
+ BIO *ossl_cms_EncryptedContent_init_bio(CMS_EncryptedContentInfo *ec,
+     const CMS_CTX *ctx, int auth);
+ BIO *ossl_cms_EncryptedData_init_bio(const CMS_ContentInfo *cms);
++int ossl_cms_EncryptedData_final(CMS_ContentInfo *cms, BIO *chain);
+ int ossl_cms_EncryptedContent_init(CMS_EncryptedContentInfo *ec,
+     const EVP_CIPHER *cipher,
+     const unsigned char *key, size_t keylen,
+@@ -557,6 +558,13 @@ int ossl_cms_ecdh_envelope(CMS_RecipientInfo *ri, int decrypt);
+ int ossl_cms_rsa_envelope(CMS_RecipientInfo *ri, int decrypt);
+ int ossl_cms_rsa_sign(CMS_SignerInfo *si, int verify);
+ int ossl_cms_kem_envelope(CMS_RecipientInfo *ri, int decrypt);
++int ossl_cms_prov_ktri_encrypt(CMS_RecipientInfo *ri, EVP_PKEY_CTX *pctx,
++    const X509_ALGOR *calg);
++int ossl_cms_prov_ktri_decrypt(CMS_RecipientInfo *ri, EVP_PKEY_CTX *pctx);
++int ossl_cms_prov_kari_supported(CMS_RecipientInfo *ri);
++int ossl_cms_prov_kari_set_cipher(CMS_RecipientInfo *ri, const X509_ALGOR *calg);
++int ossl_cms_prov_pkey_kari_supported(EVP_PKEY *pk);
++int ossl_cms_prov_kari_envelope(CMS_RecipientInfo *ri, int decrypt);
+ 
+ int ossl_cms_get1_certs_ex(CMS_ContentInfo *cms, STACK_OF(X509) **certs);
+ int ossl_cms_get1_crls_ex(CMS_ContentInfo *cms, STACK_OF(X509_CRL) **crls);
+diff --git a/crypto/cms/cms_prov.c b/crypto/cms/cms_prov.c
+new file mode 100644
+index 0000000..1d99c2b
+--- /dev/null
++++ b/crypto/cms/cms_prov.c
+@@ -0,0 +1,351 @@
++/*
++ * Copyright 2026 The OpenSSL Project Authors. All Rights Reserved.
++ *
++ * Licensed under the Apache License 2.0 (the "License").  You may not use
++ * this file except in compliance with the License.  You can obtain a copy
++ * in the file LICENSE in the source distribution or at
++ * https://www.openssl.org/source/license.html
++ */
++
++/*
++ * RecipientInfo support for key types that libcrypto has no built-in CMS
++ * code for, driven entirely by the provider through operation parameters:
++ *
++ * KeyTransRecipientInfo (asymmetric cipher context):
++ *   "cipher"        (set)  the content-encryption algorithm, for providers
++ *                          whose key transport scheme depends on it;
++ *   "algorithm-id"  (get)  DER keyEncryptionAlgorithm; if the provider
++ *                          declares it but leaves it unset, the recipient's
++ *                          public key algorithm is used;
++ *   "algorithm-id"  (set)  on decrypt, the received keyEncryptionAlgorithm.
++ *
++ * KeyAgreeRecipientInfo (key exchange context), used when the context
++ * declares a gettable "algorithm-id":
++ *   "cipher"        (set)  the content-encryption algorithm, as for
++ *                          KeyTransRecipientInfo;
++ *   "algorithm-id"  (get)  DER keyEncryptionAlgorithm: either a key wrap
++ *                          algorithm itself or one whose parameters are the
++ *                          KeyWrapAlgorithm (as in RFC 5753);
++ *   "algorithm-id"  (set)  on decrypt, the received keyEncryptionAlgorithm,
++ *                          if the context declares it settable;
++ *   "kdf-ukm"       (get/set) the user keying material: read after
++ *                          "algorithm-id" on encrypt (the provider may have
++ *                          generated it), passed on decrypt;
++ * the key wrap cipher is fetched by the keyEncryptionAlgorithm OID if that
++ * names a key wrap cipher, otherwise by the KeyWrapAlgorithm OID, and, if it
++ * declares a settable "ukm", receives the user keying material as well.
++ * The originator public key is carried as a SubjectPublicKeyInfo-shaped
++ * OriginatorPublicKey. On decrypt, such a key matches KeyAgreeRecipientInfo
++ * even if its default RecipientInfo type is another one.
++ */
++
++#include <openssl/cms.h>
++#include <openssl/core_names.h>
++#include <openssl/err.h>
++#include <openssl/x509.h>
++#include "internal/sizes.h"
++#include "crypto/evp.h"
++#include "cms_local.h"
++
++static int prov_has_param(const OSSL_PARAM *list, const char *name)
++{
++    return list != NULL && OSSL_PARAM_locate_const(list, name) != NULL;
++}
++
++/* Fetches the DER "algorithm-id" from |pctx| into |alg|; -1 if not set */
++static int prov_get_algorithm_id(EVP_PKEY_CTX *pctx, X509_ALGOR *alg)
++{
++    unsigned char buf[OSSL_MAX_ALGORITHM_ID_SIZE];
++    const unsigned char *p = buf;
++    X509_ALGOR *tmp;
++    OSSL_PARAM params[2];
++    int ok;
++
++    params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ALGORITHM_ID,
++        buf, sizeof(buf));
++    params[1] = OSSL_PARAM_construct_end();
++    if (!EVP_PKEY_CTX_get_params(pctx, params))
++        return 0;
++    if (!OSSL_PARAM_modified(params))
++        return -1;
++    tmp = d2i_X509_ALGOR(NULL, &p, (long)params[0].return_size);
++    ok = tmp != NULL && X509_ALGOR_copy(alg, tmp);
++    X509_ALGOR_free(tmp);
++    return ok;
++}
++
++static int prov_set_algorithm_id(EVP_PKEY_CTX *pctx, const X509_ALGOR *alg)
++{
++    unsigned char *der = NULL;
++    int derlen, ok;
++    OSSL_PARAM params[2];
++
++    if ((derlen = i2d_X509_ALGOR(alg, &der)) <= 0)
++        return 0;
++    params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ALGORITHM_ID,
++        der, (size_t)derlen);
++    params[1] = OSSL_PARAM_construct_end();
++    ok = EVP_PKEY_CTX_set_params(pctx, params) > 0;
++    OPENSSL_free(der);
++    return ok;
++}
++
++/* Passes the content-encryption algorithm to a provider that wants it */
++static int prov_set_cipher(EVP_PKEY_CTX *pctx, const X509_ALGOR *calg)
++{
++    char name[OSSL_MAX_NAME_SIZE];
++    OSSL_PARAM params[2];
++
++    if (!prov_has_param(EVP_PKEY_CTX_settable_params(pctx),
++            OSSL_PKEY_PARAM_CIPHER))
++        return 1;
++    OBJ_obj2txt(name, sizeof(name), calg->algorithm, 0);
++    params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_CIPHER,
++        name, 0);
++    params[1] = OSSL_PARAM_construct_end();
++    return EVP_PKEY_CTX_set_params(pctx, params) > 0;
++}
++
++int ossl_cms_prov_ktri_encrypt(CMS_RecipientInfo *ri, EVP_PKEY_CTX *pctx,
++    const X509_ALGOR *calg)
++{
++    CMS_KeyTransRecipientInfo *ktri = ri->d.ktri;
++    X509_ALGOR *pubalg = NULL;
++    int rv;
++
++    if (!prov_set_cipher(pctx, calg))
++        return 0;
++
++    if (!prov_has_param(EVP_PKEY_CTX_gettable_params(pctx),
++            OSSL_PKEY_PARAM_ALGORITHM_ID))
++        return 1;
++    if ((rv = prov_get_algorithm_id(pctx, ktri->keyEncryptionAlgorithm)) >= 0)
++        return rv;
++    if (ktri->recip == NULL
++        || !X509_PUBKEY_get0_param(NULL, NULL, NULL, &pubalg,
++            X509_get_X509_PUBKEY(ktri->recip)))
++        return 0;
++    return X509_ALGOR_copy(ktri->keyEncryptionAlgorithm, pubalg);
++}
++
++int ossl_cms_prov_ktri_decrypt(CMS_RecipientInfo *ri, EVP_PKEY_CTX *pctx)
++{
++    if (!prov_has_param(EVP_PKEY_CTX_settable_params(pctx),
++            OSSL_PKEY_PARAM_ALGORITHM_ID))
++        return 1;
++    return prov_set_algorithm_id(pctx, ri->d.ktri->keyEncryptionAlgorithm);
++}
++
++int ossl_cms_prov_kari_supported(CMS_RecipientInfo *ri)
++{
++    EVP_PKEY_CTX *pctx = ri->d.kari->pctx;
++
++    return pctx != NULL
++        && prov_has_param(EVP_PKEY_CTX_gettable_params(pctx),
++            OSSL_PKEY_PARAM_ALGORITHM_ID);
++}
++
++int ossl_cms_prov_kari_set_cipher(CMS_RecipientInfo *ri, const X509_ALGOR *calg)
++{
++    return !ossl_cms_prov_kari_supported(ri)
++        || prov_set_cipher(ri->d.kari->pctx, calg);
++}
++
++/* Whether |pk| is a KeyAgreeRecipientInfo key handled here, see above */
++int ossl_cms_prov_pkey_kari_supported(EVP_PKEY *pk)
++{
++    EVP_PKEY_CTX *pctx;
++    int ret;
++
++    if (!evp_pkey_is_provided(pk) || (pctx = EVP_PKEY_CTX_new(pk, NULL)) == NULL)
++        return 0;
++    ERR_set_mark();
++    ret = EVP_PKEY_derive_init(pctx) > 0
++        && prov_has_param(EVP_PKEY_CTX_gettable_params(pctx),
++            OSSL_PKEY_PARAM_ALGORITHM_ID);
++    ERR_pop_to_mark();
++    EVP_PKEY_CTX_free(pctx);
++    return ret;
++}
++
++static int prov_kari_set_ukm(EVP_PKEY_CTX *pctx, const ASN1_OCTET_STRING *ukm)
++{
++    OSSL_PARAM params[2];
++
++    params[0] = OSSL_PARAM_construct_octet_string(OSSL_EXCHANGE_PARAM_KDF_UKM,
++        (void *)ASN1_STRING_get0_data(ukm), ASN1_STRING_get_length(ukm));
++    params[1] = OSSL_PARAM_construct_end();
++    return EVP_PKEY_CTX_set_params(pctx, params) > 0;
++}
++
++/* The provider may choose the user keying material itself */
++static int prov_kari_get_ukm(EVP_PKEY_CTX *pctx, CMS_KeyAgreeRecipientInfo *kari)
++{
++    unsigned char buf[64];
++    OSSL_PARAM params[2];
++
++    params[0] = OSSL_PARAM_construct_octet_string(OSSL_EXCHANGE_PARAM_KDF_UKM,
++        buf, sizeof(buf));
++    params[1] = OSSL_PARAM_construct_end();
++    ERR_set_mark();
++    if (!EVP_PKEY_CTX_get_params(pctx, params) || !OSSL_PARAM_modified(params)) {
++        ERR_pop_to_mark();
++        return 1;
++    }
++    ERR_clear_last_mark();
++    if (kari->ukm == NULL && (kari->ukm = ASN1_OCTET_STRING_new()) == NULL)
++        return 0;
++    return ASN1_OCTET_STRING_set(kari->ukm, buf, (int)params[0].return_size);
++}
++
++/* The key wrap cipher named by |oid|, NULL if it names none */
++static EVP_CIPHER *prov_kari_fetch_wrap(CMS_KeyAgreeRecipientInfo *kari,
++    const ASN1_OBJECT *oid)
++{
++    char name[OSSL_MAX_NAME_SIZE];
++    EVP_CIPHER *cipher;
++
++    OBJ_obj2txt(name, sizeof(name), oid, 0);
++    ERR_set_mark();
++    cipher = EVP_CIPHER_fetch(ossl_cms_ctx_get0_libctx(kari->cms_ctx), name,
++        ossl_cms_ctx_get0_propq(kari->cms_ctx));
++    if (cipher != NULL && EVP_CIPHER_get_mode(cipher) != EVP_CIPH_WRAP_MODE) {
++        EVP_CIPHER_free(cipher);
++        cipher = NULL;
++    }
++    ERR_pop_to_mark();
++    return cipher;
++}
++
++/*
++ * Sets up the key wrap cipher: keyEncryptionAlgorithm itself, or else the
++ * KeyWrapAlgorithm inside keyEncryptionAlgorithm.parameters.
++ */
++static int prov_kari_init_kekctx(CMS_KeyAgreeRecipientInfo *kari, int enc)
++{
++    EVP_CIPHER_CTX *kekctx = kari->ctx;
++    const ASN1_TYPE *param = kari->keyEncryptionAlgorithm->parameter;
++    ASN1_TYPE *wrapparam;
++    const unsigned char *p;
++    X509_ALGOR *wrap = NULL;
++    EVP_CIPHER *kekcipher;
++    OSSL_PARAM params[2];
++    int ok = 0;
++
++    kekcipher = prov_kari_fetch_wrap(kari, kari->keyEncryptionAlgorithm->algorithm);
++    if (kekcipher != NULL) {
++        wrapparam = kari->keyEncryptionAlgorithm->parameter;
++    } else {
++        if (param == NULL || param->type != V_ASN1_SEQUENCE)
++            goto err;
++        p = ASN1_STRING_get0_data(param->value.sequence);
++        wrap = d2i_X509_ALGOR(NULL, &p,
++            (long)ASN1_STRING_get_length(param->value.sequence));
++        if (wrap == NULL
++            || (kekcipher = prov_kari_fetch_wrap(kari, wrap->algorithm)) == NULL)
++            goto err;
++        wrapparam = wrap->parameter;
++    }
++    if (!EVP_CipherInit_ex(kekctx, kekcipher, NULL, NULL, NULL, enc)
++        || EVP_CIPHER_asn1_to_param(kekctx, wrapparam) <= 0)
++        goto err;
++
++    if (kari->ukm != NULL
++        && prov_has_param(EVP_CIPHER_CTX_settable_params(kekctx),
++            OSSL_KDF_PARAM_UKM)) {
++        params[0] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_UKM,
++            (void *)ASN1_STRING_get0_data(kari->ukm),
++            ASN1_STRING_get_length(kari->ukm));
++        params[1] = OSSL_PARAM_construct_end();
++        if (!EVP_CIPHER_CTX_set_params(kekctx, params))
++            goto err;
++    }
++    ok = 1;
++err:
++    if (!ok)
++        ERR_raise(ERR_LIB_CMS, CMS_R_UNSUPPORTED_KEY_ENCRYPTION_ALGORITHM);
++    EVP_CIPHER_free(kekcipher);
++    X509_ALGOR_free(wrap);
++    return ok;
++}
++
++/* OriginatorPublicKey has the same shape as SubjectPublicKeyInfo */
++static int prov_kari_encode_originator(CMS_KeyAgreeRecipientInfo *kari)
++{
++    CMS_OriginatorIdentifierOrKey *oik = kari->originator;
++    CMS_OriginatorPublicKey *key;
++    unsigned char *der = NULL;
++    const unsigned char *p;
++    int derlen;
++
++    if (oik->type != CMS_OIK_PUBKEY)
++        return 1;
++    if ((derlen = i2d_PUBKEY(EVP_PKEY_CTX_get0_pkey(kari->pctx), &der)) <= 0)
++        return 0;
++    p = der;
++    key = (CMS_OriginatorPublicKey *)ASN1_item_d2i(NULL, &p, derlen,
++        ASN1_ITEM_rptr(CMS_OriginatorPublicKey));
++    OPENSSL_free(der);
++    if (key == NULL)
++        return 0;
++    M_ASN1_free_of(oik->d.originatorKey, CMS_OriginatorPublicKey);
++    oik->d.originatorKey = key;
++    return 1;
++}
++
++static int prov_kari_decode_originator(CMS_KeyAgreeRecipientInfo *kari)
++{
++    CMS_OriginatorIdentifierOrKey *oik = kari->originator;
++    unsigned char *der = NULL;
++    const unsigned char *p;
++    EVP_PKEY *peer = NULL;
++    int derlen, ok;
++
++    if (oik->type != CMS_OIK_PUBKEY) {
++        ERR_raise(ERR_LIB_CMS, CMS_R_PEER_KEY_ERROR);
++        return 0;
++    }
++    derlen = ASN1_item_i2d((ASN1_VALUE *)oik->d.originatorKey, &der,
++        ASN1_ITEM_rptr(CMS_OriginatorPublicKey));
++    if (derlen <= 0)
++        return 0;
++    p = der;
++    peer = d2i_PUBKEY_ex(NULL, &p, derlen,
++        ossl_cms_ctx_get0_libctx(kari->cms_ctx),
++        ossl_cms_ctx_get0_propq(kari->cms_ctx));
++    OPENSSL_free(der);
++    ok = peer != NULL && EVP_PKEY_derive_set_peer(kari->pctx, peer) > 0;
++    EVP_PKEY_free(peer);
++    if (!ok)
++        ERR_raise(ERR_LIB_CMS, CMS_R_PEER_KEY_ERROR);
++    return ok;
++}
++
++int ossl_cms_prov_kari_envelope(CMS_RecipientInfo *ri, int decrypt)
++{
++    CMS_KeyAgreeRecipientInfo *kari = ri->d.kari;
++    EVP_PKEY_CTX *pctx = kari->pctx;
++
++    if (decrypt) {
++        if (EVP_PKEY_CTX_get0_peerkey(pctx) == NULL
++            && !prov_kari_decode_originator(kari))
++            return 0;
++        if (prov_has_param(EVP_PKEY_CTX_settable_params(pctx),
++                OSSL_PKEY_PARAM_ALGORITHM_ID)
++            && !prov_set_algorithm_id(pctx, kari->keyEncryptionAlgorithm)) {
++            ERR_raise(ERR_LIB_CMS, CMS_R_UNSUPPORTED_KEY_ENCRYPTION_ALGORITHM);
++            return 0;
++        }
++        if (kari->ukm != NULL && !prov_kari_set_ukm(pctx, kari->ukm))
++            return 0;
++        return prov_kari_init_kekctx(kari, 0);
++    }
++
++    if (prov_get_algorithm_id(pctx, kari->keyEncryptionAlgorithm) <= 0) {
++        ERR_raise(ERR_LIB_CMS, CMS_R_UNSUPPORTED_KEY_ENCRYPTION_ALGORITHM);
++        return 0;
++    }
++    return prov_kari_get_ukm(pctx, kari)
++        && prov_kari_encode_originator(kari)
++        && prov_kari_init_kekctx(kari, 1);
++}
+diff --git a/crypto/cms/cms_sd.c b/crypto/cms/cms_sd.c
+index f0a2ee1..302f50d 100644
+--- a/crypto/cms/cms_sd.c
++++ b/crypto/cms/cms_sd.c
+@@ -15,6 +15,7 @@
+ #include <openssl/err.h>
+ #include <openssl/cms.h>
+ #include <openssl/ess.h>
++#include <openssl/core_names.h>
+ #include "internal/sizes.h"
+ #include "crypto/asn1.h"
+ #include "crypto/evp.h"
+@@ -277,8 +278,19 @@ static int cms_sd_asn1_ctrl(CMS_SignerInfo *si, int cmd)
+         return ossl_cms_rsa_sign(si, cmd) > 0;
+ 
+     /* Now give engines, providers, etc a chance to handle this */
+-    if (pkey->ameth == NULL || pkey->ameth->pkey_ctrl == NULL)
++    if (pkey->ameth == NULL || pkey->ameth->pkey_ctrl == NULL) {
++        /* A provider may define signatureAlgorithm itself */
++        if (cmd == 0) {
++            X509_ALGOR *alg = NULL;
++
++            CMS_SignerInfo_get0_algs(si, NULL, NULL, NULL, &alg);
++            i = ossl_x509_algor_from_pkey_param(alg, pkey,
++                OSSL_PKEY_PARAM_CMS_SIGNATURE_ALGORITHM_ID);
++            if (i != 0)
++                return i > 0;
++        }
+         return cms_generic_sign(si, cmd) > 0;
++    }
+     i = pkey->ameth->pkey_ctrl(pkey, ASN1_PKEY_CTRL_CMS_SIGN, cmd, si);
+     if (i == -2) {
+         ERR_raise(ERR_LIB_CMS, CMS_R_NOT_SUPPORTED_FOR_THIS_KEY_TYPE);
+diff --git a/crypto/evp/ctrl_params_translate.c b/crypto/evp/ctrl_params_translate.c
+index f605900..89ada10 100644
+--- a/crypto/evp/ctrl_params_translate.c
++++ b/crypto/evp/ctrl_params_translate.c
+@@ -2260,6 +2260,18 @@ static const struct translation_st evp_pkey_ctx_translations[] = {
+     { OSSL_ACTION_GET, EVP_PKEY_EC, 0, EVP_PKEY_OP_DERIVE,
+         EVP_PKEY_CTRL_GET_EC_KDF_UKM, NULL, NULL,
+         OSSL_EXCHANGE_PARAM_KDF_UKM, OSSL_PARAM_OCTET_PTR, NULL },
++    /*-
++     * GOST
++     * ===
++     */
++    /*
++     * Lets tls_construct_cke_gost()/_gost18() pass the TLS 1.2 CKE UKM via
++     * legacy EVP_PKEY_CTRL_SET_IV; keytype wildcarded since GOST keys have
++     * no legacy EVP_PKEY_ASN1_METHOD to resolve keytype1/keytype2 from.
++     */
++    { OSSL_ACTION_SET, -1, -1, EVP_PKEY_OP_TYPE_CRYPT,
++        EVP_PKEY_CTRL_SET_IV, NULL, NULL,
++        OSSL_KDF_PARAM_UKM, OSSL_PARAM_OCTET_STRING, NULL },
+ 
+     /*-
+      * SM2
+diff --git a/crypto/evp/digest.c b/crypto/evp/digest.c
+index db7121f..5172282 100644
+--- a/crypto/evp/digest.c
++++ b/crypto/evp/digest.c
+@@ -19,6 +19,7 @@
+ #include "internal/core.h"
+ #include "internal/common.h"
+ #include "crypto/evp.h"
++#include "crypto/objects.h"
+ #include "evp_local.h"
+ 
+ #include <crypto/asn1.h>
+@@ -741,6 +742,12 @@ int EVP_MD_CTX_ctrl(EVP_MD_CTX *ctx, int cmd, int p1, void *p2)
+         params[0] = OSSL_PARAM_construct_octet_string(OSSL_DIGEST_PARAM_SSL3_MS,
+             p2, p1);
+         break;
++    case EVP_MD_CTRL_TLSTREE:
++        /* p2 is the 8-byte TLS sequence number of the record being MACed
++         * (tls1_mac() calls this before incrementing it); p1 is unused. */
++        params[0] = OSSL_PARAM_construct_octet_string(OSSL_DIGEST_PARAM_TLSTREE,
++            p2, 8);
++        break;
+     default:
+         goto conclude;
+     }
+@@ -787,9 +794,13 @@ static void set_legacy_nid(const char *name, void *vlegacy_nid)
+     if (*legacy_nid == -1) /* We found a clash already */
+         return;
+ 
+-    if (legacy_method == NULL)
+-        return;
+-    nid = EVP_MD_nid(legacy_method);
++    if (legacy_method == NULL) {
++        nid = ossl_obj_sn2nid_builtin(name);
++        if (nid == NID_undef)
++            return;
++    } else {
++        nid = EVP_MD_nid(legacy_method);
++    }
+     if (*legacy_nid != NID_undef && *legacy_nid != nid) {
+         *legacy_nid = -1;
+         return;
+diff --git a/crypto/evp/evp_enc.c b/crypto/evp/evp_enc.c
+index 4b3fdc6..10aee2e 100644
+--- a/crypto/evp/evp_enc.c
++++ b/crypto/evp/evp_enc.c
+@@ -21,6 +21,7 @@
+ #include "internal/common.h"
+ #include "internal/safe_math.h"
+ #include "crypto/evp.h"
++#include "crypto/objects.h"
+ #include "evp_local.h"
+ 
+ OSSL_SAFE_MATH_SIGNED(int, int)
+@@ -929,6 +930,7 @@ int EVP_CIPHER_CTX_ctrl(EVP_CIPHER_CTX *ctx, int type, int arg, void *ptr)
+     int set_params = 1;
+     size_t sz = arg;
+     unsigned int i;
++    unsigned char tlsseq[8];
+     OSSL_PARAM params[4] = {
+         OSSL_PARAM_END, OSSL_PARAM_END, OSSL_PARAM_END, OSSL_PARAM_END
+     };
+@@ -1119,6 +1121,60 @@ int EVP_CIPHER_CTX_ctrl(EVP_CIPHER_CTX *ctx, int type, int arg, void *ptr)
+         params[0] = OSSL_PARAM_construct_octet_string(
+             OSSL_CIPHER_PARAM_AEAD_MAC_KEY, ptr, sz);
+         break;
++    case EVP_CTRL_KEY_MESH:
++        if (arg < 0)
++            return 0;
++        i = (unsigned int)arg;
++        params[0] = OSSL_PARAM_construct_uint(OSSL_CIPHER_PARAM_KEY_MESH, &i);
++        break;
++    case EVP_CTRL_PBE_PRF_NID: {
++        /* Called generically for any PBES2 cipher (p5_pbev2.c) -- must
++         * check OSSL_PARAM_modified(), not just the return code, or a
++         * cipher without this param looks like it returned a real NID. */
++        int prf_nid = NID_undef;
++        OSSL_PARAM prf_params[2];
++
++        prf_params[0] = OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_PBE_PRF, &prf_nid);
++        prf_params[1] = OSSL_PARAM_construct_end();
++        ret = evp_do_ciph_ctx_getparams(ctx->cipher, ctx->algctx, prf_params);
++        if (ret > 0 && OSSL_PARAM_modified(&prf_params[0])) {
++            *(int *)ptr = prf_nid;
++            return 1;
++        }
++        ret = EVP_CTRL_RET_UNSUPPORTED;
++        goto end;
++    }
++    case EVP_CTRL_SET_SBOX:
++        params[0] = OSSL_PARAM_construct_utf8_string(OSSL_CIPHER_PARAM_SBOX, ptr, sz);
++        break;
++    case EVP_CTRL_PROCESS_UNPROTECTED:
++        set_params = (arg == 0) ? 1 : 0;
++        /* ptr is the STACK_OF(X509_ATTRIBUTE) *: read on set, added to on get */
++        params[0] = OSSL_PARAM_construct_octet_ptr(OSSL_CIPHER_PARAM_UNPROTECTED,
++            &ptr, 0);
++        break;
++    case EVP_CTRL_TLSTREE:
++        /*
++         * ptr is the 8-byte big-endian TLS sequence number. With arg == 1
++         * it has already been incremented past the record being processed
++         * (tls1_cipher(): the MAC is computed and the sequence number
++         * bumped before encryption), so step it back here: the provider
++         * always gets the number of the record itself.
++         */
++        if (arg < 0 || arg > 1)
++            return 0;
++        memcpy(tlsseq, ptr, sizeof(tlsseq));
++        if (arg == 1) {
++            for (i = sizeof(tlsseq); i-- > 0;)
++                if (tlsseq[i]-- != 0)
++                    break;
++        }
++        params[0] = OSSL_PARAM_construct_octet_string(OSSL_CIPHER_PARAM_TLSTREE,
++            tlsseq, sizeof(tlsseq));
++        break;
++    case EVP_CTRL_SET_TLSTREE_PARAMS:
++        params[0] = OSSL_PARAM_construct_utf8_string(OSSL_CIPHER_PARAM_TLSTREE_MODE, ptr, sz);
++        break;
+     }
+ 
+     if (set_params)
+@@ -1337,9 +1393,13 @@ static void set_legacy_nid(const char *name, void *vlegacy_nid)
+ 
+     if (*legacy_nid == -1) /* We found a clash already */
+         return;
+-    if (legacy_method == NULL)
+-        return;
+-    nid = EVP_CIPHER_get_nid(legacy_method);
++    if (legacy_method == NULL) {
++        nid = ossl_obj_sn2nid_builtin(name);
++        if (nid == NID_undef)
++            return;
++    } else {
++        nid = EVP_CIPHER_get_nid(legacy_method);
++    }
+     if (*legacy_nid != NID_undef && *legacy_nid != nid) {
+         *legacy_nid = -1;
+         return;
+diff --git a/crypto/evp/evp_lib.c b/crypto/evp/evp_lib.c
+index 35a44e8..c798989 100644
+--- a/crypto/evp/evp_lib.c
++++ b/crypto/evp/evp_lib.c
+@@ -307,13 +307,13 @@ int EVP_CIPHER_get_type(const EVP_CIPHER *cipher)
+ int evp_cipher_cache_constants(EVP_CIPHER *cipher)
+ {
+     int ok, aead = 0, custom_iv = 0, cts = 0, multiblock = 0, randkey = 0;
+-    int encrypt_then_mac = 0;
++    int encrypt_then_mac = 0, cipher_with_mac = 0;
+     size_t ivlen = 0;
+     size_t blksz = 0;
+     size_t keylen = 0;
+     unsigned int mode = 0;
+     int no_store = cipher->flags & EVP_CIPH_FLAG_NO_STORE;
+-    OSSL_PARAM params[11];
++    OSSL_PARAM params[12];
+ 
+     params[0] = OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_BLOCK_SIZE, &blksz);
+     params[1] = OSSL_PARAM_construct_size_t(OSSL_CIPHER_PARAM_IVLEN, &ivlen);
+@@ -329,7 +329,18 @@ int evp_cipher_cache_constants(EVP_CIPHER *cipher)
+         &randkey);
+     params[9] = OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_ENCRYPT_THEN_MAC,
+         &encrypt_then_mac);
+-    params[10] = OSSL_PARAM_construct_end();
++    /*
++     * Surface "cipher-with-mac" so providers (GOST RFC 9337/9548 OMAC
++     * ciphers) can advertise the trailing-tag flow that
++     * PKCS12_pbe_crypt_ex (crypto/pkcs12/p12_decr.c) gates on
++     * EVP_CIPH_FLAG_CIPHER_WITH_MAC. Strictly additive: providers that
++     * don't recognise the param leave it 0 and the flag stays clear,
++     * matching pre-patch behaviour byte-for-byte. Ported from
++     * gost-engine's patches/pkcs12/openssl-pkcs12-provider-pbe-4.0.patch
++     * (github.com/gost-engine/engine).
++     */
++    params[10] = OSSL_PARAM_construct_int(OSSL_CIPHER_PARAM_CIPHER_WITH_MAC, &cipher_with_mac);
++    params[11] = OSSL_PARAM_construct_end();
+     ok = evp_do_ciph_getparams(cipher, params) > 0;
+     if (ok) {
+         cipher->block_size = (int)blksz;
+@@ -350,6 +361,8 @@ int evp_cipher_cache_constants(EVP_CIPHER *cipher)
+             cipher->flags |= EVP_CIPH_RAND_KEY;
+         if (encrypt_then_mac)
+             cipher->flags |= EVP_CIPH_FLAG_ENC_THEN_MAC;
++        if (cipher_with_mac)
++            cipher->flags |= EVP_CIPH_FLAG_CIPHER_WITH_MAC;
+         if (OSSL_PARAM_locate_const(EVP_CIPHER_gettable_ctx_params(cipher),
+                 OSSL_CIPHER_PARAM_ALGORITHM_ID_PARAMS))
+             cipher->flags |= EVP_CIPH_FLAG_CUSTOM_ASN1;
+diff --git a/crypto/objects/obj_compat.h b/crypto/objects/obj_compat.h
+index 76390cf..f37886d 100644
+--- a/crypto/objects/obj_compat.h
++++ b/crypto/objects/obj_compat.h
+@@ -7,7 +7,8 @@
+  * https://www.openssl.org/source/license.html
+  */
+ 
+-#ifndef OPENSSL_NO_DEPRECATED_3_0
++#ifndef GOST_OBJ_COMPAT_H
++#define GOST_OBJ_COMPAT_H
+ 
+ #define SN_id_tc26_cipher_gostr3412_2015_magma_ctracpkm SN_magma_ctr_acpkm
+ #define NID_id_tc26_cipher_gostr3412_2015_magma_ctracpkm NID_magma_ctr_acpkm
+@@ -51,4 +52,4 @@
+ #define SN_grasshopper_mac SN_kuznyechik_mac
+ #define NID_grasshopper_mac NID_kuznyechik_mac
+ 
+-#endif /* OPENSSL_NO_DEPRECATED_3_0 */
++#endif /* GOST_OBJ_COMPAT_H */
+diff --git a/crypto/objects/obj_dat.c b/crypto/objects/obj_dat.c
+index cbb98f4..2e2e922 100644
+--- a/crypto/objects/obj_dat.c
++++ b/crypto/objects/obj_dat.c
+@@ -545,6 +545,21 @@ int OBJ_txt2nid(const char *s)
+     return nid;
+ }
+ 
++/*
++ * OBJ_sn2nid() restricted to the built-in table: never looks at objects
++ * added at run time, so never triggers config loading.
++ */
++int ossl_obj_sn2nid_builtin(const char *s)
++{
++    ASN1_OBJECT o;
++    const ASN1_OBJECT *oo = &o;
++    const unsigned int *op;
++
++    o.sn = s;
++    op = OBJ_bsearch_sn(&oo, sn_objs, NUM_SN);
++    return op != NULL ? nid_objs[*op].nid : NID_undef;
++}
++
+ int OBJ_ln2nid(const char *s)
+ {
+     ASN1_OBJECT o;
+diff --git a/crypto/objects/obj_mac.num b/crypto/objects/obj_mac.num
+index 3275195..d257342 100644
+--- a/crypto/objects/obj_mac.num
++++ b/crypto/objects/obj_mac.num
+@@ -1501,3 +1501,7 @@ id_smime_ori_kem		1500
+ id_alg_hss_lms_hashsig		1501
+ id_rdna_unsigned		1502
+ id_alg_unsigned		1503
++magma_mgm		1504
++kuznyechik_mgm		1505
++id_Gost28147_89_CryptoPro_KeyWrap		1506
++id_Gost28147_89_None_KeyWrap		1507
+diff --git a/crypto/objects/objects.txt b/crypto/objects/objects.txt
+index c3da703..c428309 100644
+--- a/crypto/objects/objects.txt
++++ b/crypto/objects/objects.txt
+@@ -1454,6 +1454,13 @@ cryptopro 99		: id-GostR3410-94DH	: GOST R 34.10-94 DH
+ cryptopro 14 1		: id-Gost28147-89-CryptoPro-KeyMeshing
+ cryptopro 14 0		: id-Gost28147-89-None-KeyMeshing
+ 
++# RFC 4357 section 11.2 -- CEK wrap algorithms for CMS KeyAgreeRecipientInfo
++# (Р 50.1.112-2016 section 6 / TK26CMS section 6.1: DH/VKO-protected transport
++# key containers use the CryptoPro variant to wrap the CEK under the KEK
++# derived by VKO_GOSTR3410_2012_256/512 + UKM diversification).
++cryptopro 13 1		: id-Gost28147-89-CryptoPro-KeyWrap
++cryptopro 13 0		: id-Gost28147-89-None-KeyWrap
++
+ # GOST parameter set OIDs
+ 
+ cryptopro 30 0		: id-GostR3411-94-TestParamSet
+@@ -1585,6 +1592,8 @@ member-body 643 100 113 6 : classSignToolKA1 : Class of Signing Tool KA1
+ 			: kuznyechik-cbc
+ 			: kuznyechik-cfb
+ 			: kuznyechik-mac
++# MGM (R 1323565.1.026-2019): no OID registered by TC 26, used by TLS 1.3 only
++			: kuznyechik-mgm
+ 
+ #GOST R34.13-2015 Magma
+ 			: magma-ecb
+@@ -1593,6 +1602,7 @@ member-body 643 100 113 6 : classSignToolKA1 : Class of Signing Tool KA1
+ 			: magma-cbc
+ 			: magma-cfb
+ 			: magma-mac
++			: magma-mgm
+ 
+ # Definitions for Camellia cipher - CBC MODE
+ 
+diff --git a/crypto/pkcs12/p12_decr.c b/crypto/pkcs12/p12_decr.c
+index 5b51f69..ada310d 100644
+--- a/crypto/pkcs12/p12_decr.c
++++ b/crypto/pkcs12/p12_decr.c
+@@ -57,11 +57,26 @@ unsigned char *PKCS12_pbe_crypt_ex(const X509_ALGOR *algor,
+     if ((EVP_CIPHER_get_flags(EVP_CIPHER_CTX_get0_cipher(ctx))
+             & EVP_CIPH_FLAG_CIPHER_WITH_MAC)
+         != 0) {
+-        if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_TLS1_AAD, 0, &mac_len)
+-            <= 0) {
++        int aad_rc = EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_TLS1_AAD, 0,
++            &mac_len);
++
++        if (aad_rc <= 0) {
+             ERR_raise(ERR_LIB_PKCS12, ERR_R_INTERNAL_ERROR);
+             goto err;
+         }
++        /*
++         * Provider-mode fallback: the legacy engine ctrl handler writes
++         * mac_len via the `*(int *)ptr = mac_max_size` overload, but the
++         * libcrypto EVP_CTRL_AEAD_TLS1_AAD -> OSSL_PARAM translation in
++         * evp_enc.c does not preserve that semantic -- it returns the
++         * value as the int return code instead and leaves *ptr
++         * untouched. Pick rc up here when the ptr-write didn't happen
++         * (mac_len is zero-initialized above). Ported from gost-engine's
++         * patches/pkcs12/openssl-pkcs12-provider-pbe-4.0.patch
++         * (github.com/gost-engine/engine).
++         */
++        if (mac_len == 0)
++            mac_len = aad_rc;
+ 
+         if (EVP_CIPHER_CTX_is_encrypting(ctx)) {
+             max_out_len += mac_len;
+diff --git a/crypto/pkcs7/pk7_doit.c b/crypto/pkcs7/pk7_doit.c
+index c46d9e2..cdee289 100644
+--- a/crypto/pkcs7/pk7_doit.c
++++ b/crypto/pkcs7/pk7_doit.c
+@@ -943,11 +943,11 @@ int PKCS7_SIGNER_INFO_sign(PKCS7_SIGNER_INFO *si)
+     unsigned char *abuf = NULL;
+     int alen;
+     size_t siglen;
+-    const EVP_MD *md = NULL;
++    char name[OSSL_MAX_NAME_SIZE];
+     const PKCS7_CTX *ctx = si->ctx;
+ 
+-    md = EVP_get_digestbyobj(si->digest_alg->algorithm);
+-    if (md == NULL)
++    /* Only the name is needed: the digest may be available from a provider only */
++    if (OBJ_obj2txt(name, sizeof(name), si->digest_alg->algorithm, 0) <= 0)
+         return 0;
+ 
+     mctx = EVP_MD_CTX_new();
+@@ -956,7 +956,7 @@ int PKCS7_SIGNER_INFO_sign(PKCS7_SIGNER_INFO *si)
+         goto err;
+     }
+ 
+-    if (EVP_DigestSignInit_ex(mctx, &pctx, EVP_MD_get0_name(md),
++    if (EVP_DigestSignInit_ex(mctx, &pctx, name,
+             ossl_pkcs7_ctx_get0_libctx(ctx),
+             ossl_pkcs7_ctx_get0_propq(ctx), si->pkey,
+             NULL)
+diff --git a/crypto/pkcs7/pk7_lib.c b/crypto/pkcs7/pk7_lib.c
+index da2abc5..c3e9b4f 100644
+--- a/crypto/pkcs7/pk7_lib.c
++++ b/crypto/pkcs7/pk7_lib.c
+@@ -12,6 +12,7 @@
+ #include <openssl/objects.h>
+ #include <openssl/x509.h>
+ #include <openssl/pkcs7.h>
++#include <openssl/core_names.h>
+ #include "crypto/asn1.h"
+ #include "crypto/evp.h"
+ #include "crypto/x509.h" /* for sk_X509_add1_cert() */
+@@ -313,7 +314,7 @@ static int pkcs7_ecdsa_or_dsa_sign_verify_setup(PKCS7_SIGNER_INFO *si,
+     int verify)
+ {
+     if (!verify) {
+-        int snid, hnid;
++        int snid, hnid, pknid;
+         X509_ALGOR *alg1, *alg2;
+         EVP_PKEY *pkey = si->pkey;
+ 
+@@ -323,7 +324,14 @@ static int pkcs7_ecdsa_or_dsa_sign_verify_setup(PKCS7_SIGNER_INFO *si,
+         hnid = OBJ_obj2nid(alg1->algorithm);
+         if (hnid == NID_undef)
+             return -1;
+-        if (!OBJ_find_sigid_by_algs(&snid, hnid, EVP_PKEY_get_id(pkey)))
++        pknid = EVP_PKEY_get_id(pkey);
++        if (pknid <= 0) { /* check whether a provider registered a NID */
++            const char *typename = EVP_PKEY_get0_type_name(pkey);
++
++            if (typename != NULL)
++                pknid = OBJ_txt2nid(typename);
++        }
++        if (!OBJ_find_sigid_by_algs(&snid, hnid, pknid))
+             return -1;
+         return X509_ALGOR_set0(alg2, OBJ_nid2obj(snid), V_ASN1_UNDEF, NULL);
+     }
+@@ -380,14 +388,30 @@ int PKCS7_SIGNER_INFO_set(PKCS7_SIGNER_INFO *p7i, X509 *x509, EVP_PKEY *pkey,
+     if (EVP_PKEY_is_a(pkey, "RSA"))
+         return pkcs7_rsa_sign_verify_setup(p7i, 0);
+ 
+-    if (pkey->ameth != NULL && pkey->ameth->pkey_ctrl != NULL) {
+-        ret = pkey->ameth->pkey_ctrl(pkey, ASN1_PKEY_CTRL_PKCS7_SIGN, 0, p7i);
+-        if (ret > 0)
++    /*
++     * A provider key: the provider may define the signature algorithm itself,
++     * otherwise it is looked up as for EC/DSA
++     */
++    if (pkey->ameth == NULL || pkey->ameth->pkey_ctrl == NULL) {
++        X509_ALGOR *alg = NULL;
++
++        PKCS7_SIGNER_INFO_get0_algs(p7i, NULL, NULL, &alg);
++        ret = ossl_x509_algor_from_pkey_param(alg, pkey,
++            OSSL_PKEY_PARAM_CMS_SIGNATURE_ALGORITHM_ID);
++        if (ret != 0)
++            return ret > 0;
++        if (pkcs7_ecdsa_or_dsa_sign_verify_setup(p7i, 0) > 0)
+             return 1;
+-        if (ret != -2) {
+-            ERR_raise(ERR_LIB_PKCS7, PKCS7_R_SIGNING_CTRL_FAILURE);
+-            return 0;
+-        }
++        ERR_raise(ERR_LIB_PKCS7, PKCS7_R_SIGNING_NOT_SUPPORTED_FOR_THIS_KEY_TYPE);
++        return 0;
++    }
++
++    ret = pkey->ameth->pkey_ctrl(pkey, ASN1_PKEY_CTRL_PKCS7_SIGN, 0, p7i);
++    if (ret > 0)
++        return 1;
++    if (ret != -2) {
++        ERR_raise(ERR_LIB_PKCS7, PKCS7_R_SIGNING_CTRL_FAILURE);
++        return 0;
+     }
+     ERR_raise(ERR_LIB_PKCS7, PKCS7_R_SIGNING_NOT_SUPPORTED_FOR_THIS_KEY_TYPE);
+     return 0;
+@@ -397,12 +421,20 @@ PKCS7_SIGNER_INFO *PKCS7_add_signature(PKCS7 *p7, X509 *x509, EVP_PKEY *pkey,
+     const EVP_MD *dgst)
+ {
+     PKCS7_SIGNER_INFO *si = NULL;
++    EVP_MD *fetched_dgst = NULL;
+ 
+     if (dgst == NULL) {
+         int def_nid;
+         if (EVP_PKEY_get_default_digest_nid(pkey, &def_nid) <= 0)
+             goto err;
+         dgst = EVP_get_digestbynid(def_nid);
++        if (dgst == NULL) {
++            /* The default digest may be available from a provider only */
++            ERR_set_mark();
++            dgst = fetched_dgst = EVP_MD_fetch(ossl_pkcs7_ctx_get0_libctx(&p7->ctx),
++                OBJ_nid2sn(def_nid), ossl_pkcs7_ctx_get0_propq(&p7->ctx));
++            ERR_pop_to_mark();
++        }
+         if (dgst == NULL) {
+             ERR_raise(ERR_LIB_PKCS7, PKCS7_R_NO_DEFAULT_DIGEST);
+             goto err;
+@@ -415,8 +447,10 @@ PKCS7_SIGNER_INFO *PKCS7_add_signature(PKCS7 *p7, X509 *x509, EVP_PKEY *pkey,
+         goto err;
+     if (!PKCS7_add_signer(p7, si))
+         goto err;
++    EVP_MD_free(fetched_dgst);
+     return si;
+ err:
++    EVP_MD_free(fetched_dgst);
+     PKCS7_SIGNER_INFO_free(si);
+     return NULL;
+ }
+diff --git a/crypto/provider_core.c b/crypto/provider_core.c
+index 8da05e5..976cb47 100644
+--- a/crypto/provider_core.c
++++ b/crypto/provider_core.c
+@@ -2288,6 +2288,8 @@ static const OSSL_PARAM param_types[] = {
+     OSSL_PARAM_DEFN(OSSL_PROV_PARAM_CORE_VERSION, OSSL_PARAM_UTF8_PTR, NULL, 0),
+     OSSL_PARAM_DEFN(OSSL_PROV_PARAM_CORE_PROV_NAME, OSSL_PARAM_UTF8_PTR,
+         NULL, 0),
++    OSSL_PARAM_DEFN(OSSL_PROV_PARAM_CORE_GOST_PATCH, OSSL_PARAM_UTF8_PTR,
++        NULL, 0),
+ #ifndef FIPS_MODULE
+     OSSL_PARAM_DEFN(OSSL_PROV_PARAM_CORE_MODULE_FILENAME, OSSL_PARAM_UTF8_PTR,
+         NULL, 0),
+@@ -2376,6 +2378,13 @@ static int core_get_params(const OSSL_CORE_HANDLE *handle, OSSL_PARAM params[])
+         OSSL_PARAM_set_utf8_ptr(p, OPENSSL_VERSION_STR);
+     if ((p = OSSL_PARAM_locate(params, OSSL_PROV_PARAM_CORE_PROV_NAME)) != NULL)
+         OSSL_PARAM_set_utf8_ptr(p, prov->name);
++    /*
++     * gost-provider patch: tells gost-provider that this OpenSSL carries
++     * the patch and which OpenSSL version it is (a stock core leaves the
++     * parameter unset). gost-provider refuses to load otherwise.
++     */
++    if ((p = OSSL_PARAM_locate(params, OSSL_PROV_PARAM_CORE_GOST_PATCH)) != NULL)
++        OSSL_PARAM_set_utf8_ptr(p, OPENSSL_FULL_VERSION_STR);
+ 
+ #ifndef FIPS_MODULE
+     if ((p = OSSL_PARAM_locate(params,
+diff --git a/crypto/ts/ts_conf.c b/crypto/ts/ts_conf.c
+index 6359a4d..8b2b941 100644
+--- a/crypto/ts/ts_conf.c
++++ b/crypto/ts/ts_conf.c
+@@ -14,6 +14,7 @@
+ #include <openssl/pem.h>
+ #include <openssl/ts.h>
+ #include <openssl/conf_api.h>
++#include "ts_local.h"
+ 
+ /* Macro definitions for the configuration file. */
+ #define BASE_SECTION "tsa"
+@@ -222,18 +223,37 @@ err:
+     return ret;
+ }
+ 
++/*
++ * EVP_get_digestbyname() finds only digests built into libcrypto; a digest
++ * available from a provider only is fetched. The result is freed by the
++ * caller (EVP_MD_free() is a no-op for the built-in ones), TS_RESP_CTX keeps
++ * its own reference.
++ */
++static EVP_MD *ts_CONF_get_digest(TS_RESP_CTX *ctx, const char *name)
++{
++    const EVP_MD *md = EVP_get_digestbyname(name);
++    EVP_MD *fetched;
++
++    if (md != NULL)
++        return (EVP_MD *)md;
++    ERR_set_mark();
++    fetched = EVP_MD_fetch(ctx->libctx, name, ctx->propq);
++    ERR_pop_to_mark();
++    return fetched;
++}
++
+ int TS_CONF_set_signer_digest(CONF *conf, const char *section,
+     const char *md, TS_RESP_CTX *ctx)
+ {
+     int ret = 0;
+-    const EVP_MD *sign_md = NULL;
++    EVP_MD *sign_md = NULL;
+     if (md == NULL)
+         md = NCONF_get_string(conf, section, ENV_SIGNER_DIGEST);
+     if (md == NULL) {
+         ts_CONF_lookup_fail(section, ENV_SIGNER_DIGEST);
+         goto err;
+     }
+-    sign_md = EVP_get_digestbyname(md);
++    sign_md = ts_CONF_get_digest(ctx, md);
+     if (sign_md == NULL) {
+         ts_CONF_invalid(section, ENV_SIGNER_DIGEST);
+         goto err;
+@@ -243,6 +263,7 @@ int TS_CONF_set_signer_digest(CONF *conf, const char *section,
+ 
+     ret = 1;
+ err:
++    EVP_MD_free(sign_md);
+     return ret;
+ }
+ 
+@@ -327,13 +348,16 @@ int TS_CONF_set_digests(CONF *conf, const char *section, TS_RESP_CTX *ctx)
+     for (i = 0; i < sk_CONF_VALUE_num(list); ++i) {
+         CONF_VALUE *val = sk_CONF_VALUE_value(list, i);
+         const char *extval = val->value ? val->value : val->name;
+-        const EVP_MD *md;
++        EVP_MD *md;
++        int ok;
+ 
+-        if ((md = EVP_get_digestbyname(extval)) == NULL) {
++        if ((md = ts_CONF_get_digest(ctx, extval)) == NULL) {
+             ts_CONF_invalid(section, ENV_DIGESTS);
+             goto err;
+         }
+-        if (!TS_RESP_CTX_add_md(ctx, md))
++        ok = TS_RESP_CTX_add_md(ctx, md);
++        EVP_MD_free(md);
++        if (!ok)
+             goto err;
+     }
+ 
+@@ -453,13 +477,13 @@ int TS_CONF_set_ess_cert_id_digest(CONF *conf, const char *section,
+     TS_RESP_CTX *ctx)
+ {
+     int ret = 0;
+-    const EVP_MD *cert_md = NULL;
++    EVP_MD *cert_md = NULL;
+     const char *md = NCONF_get_string(conf, section, ENV_ESS_CERT_ID_ALG);
+ 
+     if (md == NULL)
+         md = "sha256";
+ 
+-    cert_md = EVP_get_digestbyname(md);
++    cert_md = ts_CONF_get_digest(ctx, md);
+     if (cert_md == NULL) {
+         ts_CONF_invalid(section, ENV_ESS_CERT_ID_ALG);
+         goto err;
+@@ -470,5 +494,6 @@ int TS_CONF_set_ess_cert_id_digest(CONF *conf, const char *section,
+ 
+     ret = 1;
+ err:
++    EVP_MD_free(cert_md);
+     return ret;
+ }
+diff --git a/crypto/ts/ts_rsp_sign.c b/crypto/ts/ts_rsp_sign.c
+index 0495e59..2df75b1 100644
+--- a/crypto/ts/ts_rsp_sign.c
++++ b/crypto/ts/ts_rsp_sign.c
+@@ -131,7 +131,9 @@ void TS_RESP_CTX_free(TS_RESP_CTX *ctx)
+     OSSL_STACK_OF_X509_free(ctx->certs);
+     sk_ASN1_OBJECT_pop_free(ctx->policies, ASN1_OBJECT_free);
+     ASN1_OBJECT_free(ctx->default_policy);
+-    sk_EVP_MD_free(ctx->mds); /* No EVP_MD_free method exists. */
++    EVP_MD_free((EVP_MD *)ctx->signer_md);
++    EVP_MD_free((EVP_MD *)ctx->ess_cert_id_digest);
++    sk_EVP_MD_pop_free(ctx->mds, EVP_MD_free);
+     ASN1_INTEGER_free(ctx->seconds);
+     ASN1_INTEGER_free(ctx->millis);
+     ASN1_INTEGER_free(ctx->micros);
+@@ -166,6 +168,9 @@ int TS_RESP_CTX_set_signer_key(TS_RESP_CTX *ctx, EVP_PKEY *key)
+ 
+ int TS_RESP_CTX_set_signer_digest(TS_RESP_CTX *ctx, const EVP_MD *md)
+ {
++    if (md != NULL && !EVP_MD_up_ref((EVP_MD *)md))
++        return 0;
++    EVP_MD_free((EVP_MD *)ctx->signer_md);
+     ctx->signer_md = md;
+     return 1;
+ }
+@@ -218,8 +223,12 @@ int TS_RESP_CTX_add_md(TS_RESP_CTX *ctx, const EVP_MD *md)
+     if (ctx->mds == NULL
+         && (ctx->mds = sk_EVP_MD_new_null()) == NULL)
+         goto err;
+-    if (!sk_EVP_MD_push(ctx->mds, md))
++    if (!EVP_MD_up_ref((EVP_MD *)md))
++        goto err;
++    if (!sk_EVP_MD_push(ctx->mds, md)) {
++        EVP_MD_free((EVP_MD *)md);
+         goto err;
++    }
+ 
+     return 1;
+ err:
+@@ -912,6 +921,9 @@ err:
+ 
+ int TS_RESP_CTX_set_ess_cert_id_digest(TS_RESP_CTX *ctx, const EVP_MD *md)
+ {
++    if (md != NULL && !EVP_MD_up_ref((EVP_MD *)md))
++        return 0;
++    EVP_MD_free((EVP_MD *)ctx->ess_cert_id_digest);
+     ctx->ess_cert_id_digest = md;
+     return 1;
+ }
+diff --git a/fuzz/oids.txt b/fuzz/oids.txt
+index 9844f17..c9de47d 100644
+--- a/fuzz/oids.txt
++++ b/fuzz/oids.txt
+@@ -1352,3 +1352,5 @@ OBJ_id_smime_ori_kem="\x2A\x86\x48\x86\xF7\x0D\x01\x09\x10\x0D\x03"
+ OBJ_id_alg_hss_lms_hashsig="\x2A\x86\x48\x86\xF7\x0D\x01\x09\x10\x03\x11"
+ OBJ_id_rdna_unsigned="\x2B\x06\x01\x05\x05\x07\x19\x01"
+ OBJ_id_alg_unsigned="\x2B\x06\x01\x05\x05\x07\x06\x24"
++OBJ_id_Gost28147_89_CryptoPro_KeyWrap="\x2A\x85\x03\x02\x02\x0D\x01"
++OBJ_id_Gost28147_89_None_KeyWrap="\x2A\x85\x03\x02\x02\x0D\x00"
+diff --git a/include/crypto/asn1.h b/include/crypto/asn1.h
+index ef5b836..27517c4 100644
+--- a/include/crypto/asn1.h
++++ b/include/crypto/asn1.h
+@@ -171,6 +171,8 @@ int ossl_x509_algor_new_from_md(X509_ALGOR **palg, const EVP_MD *md);
+ const EVP_MD *ossl_x509_algor_get_md(X509_ALGOR *alg);
+ X509_ALGOR *ossl_x509_algor_mgf1_decode(X509_ALGOR *alg);
+ int ossl_x509_algor_md_to_mgf1(X509_ALGOR **palg, const EVP_MD *mgf1md);
++int ossl_x509_algor_from_pkey_param(X509_ALGOR *alg, const EVP_PKEY *pkey,
++    const char *name);
+ int ossl_asn1_time_print_ex(BIO *bp, const ASN1_TIME *tm, unsigned long flags);
+ 
+ EVP_PKEY *ossl_d2i_PrivateKey_legacy(int keytype, EVP_PKEY **a,
+diff --git a/include/crypto/objects.h b/include/crypto/objects.h
+index 7bc9c4d..f8f4f96 100644
+--- a/include/crypto/objects.h
++++ b/include/crypto/objects.h
+@@ -13,5 +13,6 @@
+ #include <openssl/objects.h>
+ 
+ void ossl_obj_cleanup_int(void);
++int ossl_obj_sn2nid_builtin(const char *s);
+ 
+ #endif /* !defined(OSSL_CRYPTO_OBJECTS_H) */
+diff --git a/include/internal/tlssigalgs.h b/include/internal/tlssigalgs.h
+index f5aea80..768c3a3 100644
+--- a/include/internal/tlssigalgs.h
++++ b/include/internal/tlssigalgs.h
+@@ -40,6 +40,14 @@
+ #define TLSEXT_SIGALG_gostr34102001_gostr3411 0xeded
+ 
+ #define TLSEXT_SIGALG_sm2sig_sm3 0x0708
++/* RFC 9367 */
++#define TLSEXT_SIGALG_gostr34102012_256a 0x0709
++#define TLSEXT_SIGALG_gostr34102012_256b 0x070a
++#define TLSEXT_SIGALG_gostr34102012_256c 0x070b
++#define TLSEXT_SIGALG_gostr34102012_256d 0x070c
++#define TLSEXT_SIGALG_gostr34102012_512a 0x070d
++#define TLSEXT_SIGALG_gostr34102012_512b 0x070e
++#define TLSEXT_SIGALG_gostr34102012_512c 0x070f
+ #define TLSEXT_SIGALG_ed25519 0x0807
+ #define TLSEXT_SIGALG_ed448 0x0808
+ #define TLSEXT_SIGALG_ecdsa_brainpoolP256r1_sha256 0x081a
+@@ -93,6 +101,13 @@
+ #define TLSEXT_SIGALG_gostr34102001_gostr3411_name "gost2001_gost94"
+ 
+ #define TLSEXT_SIGALG_sm2sig_sm3_name "sm2sig_sm3"
++#define TLSEXT_SIGALG_gostr34102012_256a_name "gostr34102012_256a"
++#define TLSEXT_SIGALG_gostr34102012_256b_name "gostr34102012_256b"
++#define TLSEXT_SIGALG_gostr34102012_256c_name "gostr34102012_256c"
++#define TLSEXT_SIGALG_gostr34102012_256d_name "gostr34102012_256d"
++#define TLSEXT_SIGALG_gostr34102012_512a_name "gostr34102012_512a"
++#define TLSEXT_SIGALG_gostr34102012_512b_name "gostr34102012_512b"
++#define TLSEXT_SIGALG_gostr34102012_512c_name "gostr34102012_512c"
+ #define TLSEXT_SIGALG_ed25519_name "ed25519"
+ #define TLSEXT_SIGALG_ed448_name "ed448"
+ #define TLSEXT_SIGALG_ecdsa_brainpoolP256r1_sha256_name "ecdsa_brainpoolP256r1tls13_sha256"
+diff --git a/include/openssl/cms.h.in b/include/openssl/cms.h.in
+index b7e8d72..a104ee9 100644
+--- a/include/openssl/cms.h.in
++++ b/include/openssl/cms.h.in
+@@ -110,6 +110,8 @@ CMS_ContentInfo *CMS_ContentInfo_new_ex(OSSL_LIB_CTX *libctx, const char *propq)
+ #define CMS_USE_ORIGINATOR_KEYID 0x200000
+ #define CMS_NO_SIGNING_TIME 0x400000
+ #define CMS_VERIFY_PARTIAL 0x800000
++/* CMS_add1_recipient(): use KeyAgreeRecipientInfo whatever the key type */
++#define CMS_KEY_AGREE 0x1000000
+ 
+ const ASN1_OBJECT *CMS_get0_type(const CMS_ContentInfo *cms);
+ 
+diff --git a/include/openssl/evp.h b/include/openssl/evp.h
+index 5550341..aaddec8 100644
+--- a/include/openssl/evp.h
++++ b/include/openssl/evp.h
+@@ -354,6 +354,7 @@ int EVP_default_properties_enable_fips(OSSL_LIB_CTX *libctx, int enable);
+ #define EVP_CTRL_GET_WRAP_CIPHER 0x29
+ /* TLSTREE key diversification */
+ #define EVP_CTRL_TLSTREE 0x2A
++#define EVP_CTRL_SET_TLSTREE_PARAMS 0x2B
+ 
+ /* Padding modes */
+ #define EVP_PADDING_PKCS7 1
+@@ -392,6 +393,10 @@ typedef struct {
+ /* Length of CCM8 tag for TLS */
+ #define EVP_CCM8_TLS_TAG_LEN 8
+ 
++/* GOST TLS 1.3 tag lengths */
++#define EVP_MAGMA_TLS_TAG_LEN 8
++#define EVP_KUZNYECHIK_TLS_TAG_LEN 16
++
+ /* Length of tag for TLS */
+ #define EVP_CHACHAPOLY_TLS_TAG_LEN 16
+ 
+diff --git a/include/openssl/opensslv.h.in b/include/openssl/opensslv.h.in
+index 58b290e..ff6e9e2 100644
+--- a/include/openssl/opensslv.h.in
++++ b/include/openssl/opensslv.h.in
+@@ -78,6 +78,14 @@ extern "C" {
+ #define OPENSSL_VERSION_PREREQ(maj, min) \
+     ((OPENSSL_VERSION_MAJOR << 16) + OPENSSL_VERSION_MINOR >= ((maj) << 16) + (min))
+ 
++/*
++ * Defined when OpenSSL carries the gost-provider patch
++ * (patches/openssl-<OpenSSL version>.patch in gost-provider). The patch
++ * is made for one OpenSSL release, so OPENSSL_VERSION_* above also tells
++ * which patch is applied.
++ */
++# define OPENSSL_GOST_PATCH 1
++
+ /*
+  * Macros to get the version in easily digested string form, both the short
+  * "MAJOR.MINOR.PATCH" variant (where MAJOR, MINOR and PATCH are replaced
+diff --git a/include/openssl/tls1.h b/include/openssl/tls1.h
+index f43dedc..4756b35 100644
+--- a/include/openssl/tls1.h
++++ b/include/openssl/tls1.h
+@@ -674,6 +674,12 @@ int SSL_CTX_set_tlsext_ticket_key_evp_cb(SSL_CTX *ctx, int (*fp)(SSL *, unsigned
+ #define TLS1_CK_RSA_PSK_WITH_ARIA_128_GCM_SHA256 0x0300C06E
+ #define TLS1_CK_RSA_PSK_WITH_ARIA_256_GCM_SHA384 0x0300C06F
+ 
++/* TLS1.3 GOST ciphersuites from RFC9367 */
++#define TLS1_3_CK_GOSTR341112_256_WITH_KUZNYECHIK_MGM_L 0x0300C103
++#define TLS1_3_CK_GOSTR341112_256_WITH_MAGMA_MGM_L 0x0300C104
++#define TLS1_3_CK_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S 0x0300C105
++#define TLS1_3_CK_GOSTR341112_256_WITH_MAGMA_MGM_S 0x0300C106
++
+ /* SM ciphersuites from RFC8998 */
+ #define TLS1_3_CK_SM4_GCM_SM3 0x030000C6
+ #define TLS1_3_CK_SM4_CCM_SM3 0x030000C7
+@@ -872,6 +878,10 @@ int SSL_CTX_set_tlsext_ticket_key_evp_cb(SSL_CTX *ctx, int (*fp)(SSL *, unsigned
+ #define TLS1_RFC_RSA_PSK_WITH_ARIA_256_GCM_SHA384 "TLS_RSA_PSK_WITH_ARIA_256_GCM_SHA384"
+ #define TLS1_3_RFC_SM4_GCM_SM3 "TLS_SM4_GCM_SM3"
+ #define TLS1_3_RFC_SM4_CCM_SM3 "TLS_SM4_CCM_SM3"
++#define TLS1_RFC_GOSTR341112_256_WITH_KUZNYECHIK_MGM_L "TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_L"
++#define TLS1_RFC_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S "TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S"
++#define TLS1_RFC_GOSTR341112_256_WITH_MAGMA_MGM_L "TLS_GOSTR341112_256_WITH_MAGMA_MGM_L"
++#define TLS1_RFC_GOSTR341112_256_WITH_MAGMA_MGM_S "TLS_GOSTR341112_256_WITH_MAGMA_MGM_S"
+ 
+ /*
+  * XXX Backward compatibility alert: Older versions of OpenSSL gave some DHE
+diff --git a/ssl/record/methods/recmethod_local.h b/ssl/record/methods/recmethod_local.h
+index 6efb442..57e617e 100644
+--- a/ssl/record/methods/recmethod_local.h
++++ b/ssl/record/methods/recmethod_local.h
+@@ -334,7 +334,7 @@ struct ossl_record_layer_st {
+ 
+     /* Flags for GOST ciphers */
+     int stream_mac;
+-    int tlstree;
++    uint32_t tlstree;
+ 
+     /* TLSv1.3 fields */
+     unsigned char *iv; /* static IV */
+diff --git a/ssl/record/methods/tls13_meth.c b/ssl/record/methods/tls13_meth.c
+index 8fea9f7..2af1324 100644
+--- a/ssl/record/methods/tls13_meth.c
++++ b/ssl/record/methods/tls13_meth.c
+@@ -102,6 +102,18 @@ static int tls13_set_crypto_state(OSSL_RECORD_LAYER *rl, int level,
+         }
+     }
+ 
++    if (!rl->isdtls && rl->tlstree) {
++        int res = 0;
++
++        if (rl->tlstree & TLS1_TLSTREE_S)
++            res = EVP_CIPHER_CTX_ctrl(ciph_ctx, EVP_CTRL_SET_TLSTREE_PARAMS, 0, "strong");
++        else if (rl->tlstree & TLS1_TLSTREE_L)
++            res = EVP_CIPHER_CTX_ctrl(ciph_ctx, EVP_CTRL_SET_TLSTREE_PARAMS, 0, "light");
++
++        if (res <= 0)
++            return OSSL_RECORD_RETURN_FATAL;
++    }
++
+ end:
+     return OSSL_RECORD_RETURN_SUCCESS;
+ }
+@@ -194,6 +206,11 @@ static int tls13_cipher(OSSL_RECORD_LAYER *rl, TLS_RL_RECORD *recs,
+     for (loop = 0; loop < SEQ_NUM_SIZE; loop++)
+         nonce[offset + loop] = staticiv[offset + loop] ^ seq[loop];
+ 
++    if (!rl->isdtls && rl->tlstree && EVP_CIPHER_CTX_ctrl(enc_ctx, EVP_CTRL_TLSTREE, 0, seq) <= 0) {
++        RLAYERfatal(rl, SSL_AD_INTERNAL_ERROR, ERR_R_INTERNAL_ERROR);
++        return 0;
++    }
++
+     if (!isdtls && !tls_increment_sequence_ctr(rl)) {
+         /* RLAYERfatal already called */
+         return 0;
+diff --git a/ssl/record/methods/tls_common.c b/ssl/record/methods/tls_common.c
+index 5541b49..c13166a 100644
+--- a/ssl/record/methods/tls_common.c
++++ b/ssl/record/methods/tls_common.c
+@@ -1277,7 +1277,7 @@ int tls_int_new_record_layer(OSSL_LIB_CTX *libctx, const char *propq, int vers,
+             } else if (strcmp(p->key,
+                            OSSL_LIBSSL_RECORD_LAYER_PARAM_TLSTREE)
+                 == 0) {
+-                if (!OSSL_PARAM_get_int(p, &rl->tlstree)) {
++                if (!OSSL_PARAM_get_uint32(p, &rl->tlstree)) {
+                     ERR_raise(ERR_LIB_SSL, SSL_R_FAILED_TO_GET_PARAMETER);
+                     goto err;
+                 }
+diff --git a/ssl/record/rec_layer_s3.c b/ssl/record/rec_layer_s3.c
+index 80a5dc0..aa016fa 100644
+--- a/ssl/record/rec_layer_s3.c
++++ b/ssl/record/rec_layer_s3.c
+@@ -1331,7 +1331,8 @@ int ssl_set_new_record_layer(SSL_CONNECTION *s, int version,
+     BIO *thisbio;
+     SSL_CTX *sctx = SSL_CONNECTION_GET_CTX(s);
+     const OSSL_RECORD_METHOD *meth;
+-    int use_etm, stream_mac = 0, tlstree = 0;
++    int use_etm, stream_mac = 0;
++    uint32_t algorithm2 = 0, tlstree = 0;
+     unsigned int maxfrag = (direction == OSSL_RECORD_DIRECTION_WRITE)
+         ? ssl_get_max_send_fragment(s)
+         : SSL3_RT_MAX_PLAIN_LENGTH;
+@@ -1422,6 +1423,14 @@ int ssl_set_new_record_layer(SSL_CONNECTION *s, int version,
+             tlstree = 1;
+     }
+ 
++    if (s->s3.tmp.new_cipher != NULL)
++        algorithm2 = s->s3.tmp.new_cipher->algorithm2;
++    else if (s->session != NULL && s->session->cipher != NULL)
++        algorithm2 = s->session->cipher->algorithm2;
++    else if (s->psksession != NULL && s->psksession->cipher != NULL)
++        algorithm2 = s->psksession->cipher->algorithm2;
++    tlstree |= (algorithm2 & TLS1_TLSTREE_L) | (algorithm2 & TLS1_TLSTREE_S);
++
+     if (use_etm)
+         *set++ = OSSL_PARAM_construct_int(OSSL_LIBSSL_RECORD_LAYER_PARAM_USE_ETM,
+             &use_etm);
+@@ -1431,7 +1440,7 @@ int ssl_set_new_record_layer(SSL_CONNECTION *s, int version,
+             &stream_mac);
+ 
+     if (tlstree)
+-        *set++ = OSSL_PARAM_construct_int(OSSL_LIBSSL_RECORD_LAYER_PARAM_TLSTREE,
++        *set++ = OSSL_PARAM_construct_uint32(OSSL_LIBSSL_RECORD_LAYER_PARAM_TLSTREE,
+             &tlstree);
+ 
+     /*
+diff --git a/ssl/s3_lib.c b/ssl/s3_lib.c
+index d1d02c8..9b55606 100644
+--- a/ssl/s3_lib.c
++++ b/ssl/s3_lib.c
+@@ -207,6 +207,80 @@ static SSL_CIPHER tls13_ciphers[] = {
+         128,
+         128,
+     },
++#ifndef OPENSSL_NO_GOST
++    {
++        1,
++        TLS1_RFC_GOSTR341112_256_WITH_KUZNYECHIK_MGM_L,
++        TLS1_RFC_GOSTR341112_256_WITH_KUZNYECHIK_MGM_L,
++        TLS1_3_CK_GOSTR341112_256_WITH_KUZNYECHIK_MGM_L,
++        SSL_kANY,
++        SSL_aANY,
++        SSL_KUZNYECHIK_MGM,
++        SSL_AEAD,
++        TLS1_3_VERSION,
++        TLS1_3_VERSION,
++        0,
++        0,
++        SSL_HIGH,
++        SSL_HANDSHAKE_MAC_GOST12_256 | TLS1_PRF_GOST12_256 | TLS1_TLSTREE | TLS1_TLSTREE_L,
++        256,
++        256,
++    },
++    {
++        1,
++        TLS1_RFC_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S,
++        TLS1_RFC_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S,
++        TLS1_3_CK_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S,
++        SSL_kANY,
++        SSL_aANY,
++        SSL_KUZNYECHIK_MGM,
++        SSL_AEAD,
++        TLS1_3_VERSION,
++        TLS1_3_VERSION,
++        0,
++        0,
++        SSL_HIGH,
++        SSL_HANDSHAKE_MAC_GOST12_256 | TLS1_PRF_GOST12_256 | TLS1_TLSTREE | TLS1_TLSTREE_S,
++        256,
++        256,
++    },
++    {
++        1,
++        TLS1_RFC_GOSTR341112_256_WITH_MAGMA_MGM_L,
++        TLS1_RFC_GOSTR341112_256_WITH_MAGMA_MGM_L,
++        TLS1_3_CK_GOSTR341112_256_WITH_MAGMA_MGM_L,
++        SSL_kANY,
++        SSL_aANY,
++        SSL_MAGMA_MGM,
++        SSL_AEAD,
++        TLS1_3_VERSION,
++        TLS1_3_VERSION,
++        0,
++        0,
++        SSL_HIGH,
++        SSL_HANDSHAKE_MAC_GOST12_256 | TLS1_PRF_GOST12_256 | TLS1_TLSTREE | TLS1_TLSTREE_L,
++        256,
++        256,
++    },
++    {
++        1,
++        TLS1_RFC_GOSTR341112_256_WITH_MAGMA_MGM_S,
++        TLS1_RFC_GOSTR341112_256_WITH_MAGMA_MGM_S,
++        TLS1_3_CK_GOSTR341112_256_WITH_MAGMA_MGM_S,
++        SSL_kANY,
++        SSL_aANY,
++        SSL_MAGMA_MGM,
++        SSL_AEAD,
++        TLS1_3_VERSION,
++        TLS1_3_VERSION,
++        0,
++        0,
++        SSL_HIGH,
++        SSL_HANDSHAKE_MAC_GOST12_256 | TLS1_PRF_GOST12_256 | TLS1_TLSTREE | TLS1_TLSTREE_S,
++        256,
++        256,
++    },
++#endif
+ };
+ 
+ /*
+diff --git a/ssl/ssl_ciph.c b/ssl/ssl_ciph.c
+index ce14497..71b26ed 100644
+--- a/ssl/ssl_ciph.c
++++ b/ssl/ssl_ciph.c
+@@ -61,8 +61,10 @@ static const ssl_cipher_table ssl_cipher_table_cipher[SSL_ENC_NUM_IDX] = {
+     { SSL_ARIA256GCM, NID_aria_256_gcm }, /* SSL_ENC_ARIA256GCM_IDX 21 */
+     { SSL_MAGMA, NID_magma_ctr_acpkm }, /* SSL_ENC_MAGMA_IDX 22 */
+     { SSL_KUZNYECHIK, NID_kuznyechik_ctr_acpkm }, /* SSL_ENC_KUZNYECHIK_IDX 23 */
+-    { SSL_SM4GCM, NID_sm4_gcm }, /* SSL_ENC_SM4GCM_IDX 24 */
+-    { SSL_SM4CCM, NID_sm4_ccm }, /* SSL_ENC_SM4CCM_IDX 25 */
++    { SSL_MAGMA_MGM, NID_magma_mgm }, /* SSL_ENC_MAGMA_MGM_IDX 24 */
++    { SSL_KUZNYECHIK_MGM, NID_kuznyechik_mgm }, /* SSL_ENC_KUZNYECHIK_MGM_IDX 25 */
++    { SSL_SM4GCM, NID_sm4_gcm }, /* SSL_ENC_SM4GCM_IDX 26 */
++    { SSL_SM4CCM, NID_sm4_ccm }, /* SSL_ENC_SM4CCM_IDX 27 */
+ };
+ 
+ /* NB: make sure indices in this table matches values above */
+@@ -274,6 +276,23 @@ static const SSL_CIPHER cipher_aliases[] = {
+ 
+ };
+ 
++/* Provider-native fetchability probe, used below for GOST signature
++ * availability (same idea as the DSA/ECDSA EVP_SIGNATURE_fetch() checks). */
++#define IS_FETCHABLE(type, TYPE)                                         \
++    static int is_ ## type ## _fetchable(SSL_CTX *ctx, const char *name) \
++    {                                                                    \
++        TYPE *impl;                                                      \
++        ERR_set_mark();                                                  \
++        impl = TYPE ## _fetch(ctx->libctx, name, ctx->propq);            \
++        ERR_pop_to_mark();                                               \
++        if (impl == NULL)                                                \
++            return 0;                                                    \
++        TYPE ## _free(impl);                                             \
++        return 1;                                                        \
++    }
++
++IS_FETCHABLE(keymgmt, EVP_KEYMGMT)
++
+ int ssl_load_ciphers(SSL_CTX *ctx)
+ {
+     size_t i;
+@@ -362,33 +381,47 @@ int ssl_load_ciphers(SSL_CTX *ctx)
+     memcpy(ctx->ssl_mac_pkey_id, default_mac_pkey_id,
+         sizeof(ctx->ssl_mac_pkey_id));
+ 
+-    ctx->ssl_mac_pkey_id[SSL_MD_GOST89MAC_IDX] = 0;
++    /* Gate the GOST MACs on ctx->ssl_digest_methods[i] (set by the
++     * EVP_MD_fetch() loop above) instead of the hardcoded 0 that disabled
++     * them unconditionally. */
++    ctx->ssl_mac_pkey_id[SSL_MD_GOST89MAC_IDX] =
++        (ctx->ssl_digest_methods[SSL_MD_GOST89MAC_IDX] != NULL)
++        ? NID_id_Gost28147_89_MAC : 0;
+     if (ctx->ssl_mac_pkey_id[SSL_MD_GOST89MAC_IDX])
+         ctx->ssl_mac_secret_size[SSL_MD_GOST89MAC_IDX] = 32;
+     else
+         ctx->disabled_mac_mask |= SSL_GOST89MAC;
+ 
+-    ctx->ssl_mac_pkey_id[SSL_MD_GOST89MAC12_IDX] = 0;
++    ctx->ssl_mac_pkey_id[SSL_MD_GOST89MAC12_IDX] =
++        (ctx->ssl_digest_methods[SSL_MD_GOST89MAC12_IDX] != NULL)
++        ? NID_gost_mac_12 : 0;
+     if (ctx->ssl_mac_pkey_id[SSL_MD_GOST89MAC12_IDX])
+         ctx->ssl_mac_secret_size[SSL_MD_GOST89MAC12_IDX] = 32;
+     else
+         ctx->disabled_mac_mask |= SSL_GOST89MAC12;
+ 
+-    ctx->ssl_mac_pkey_id[SSL_MD_MAGMAOMAC_IDX] = 0;
++    ctx->ssl_mac_pkey_id[SSL_MD_MAGMAOMAC_IDX] =
++        (ctx->ssl_digest_methods[SSL_MD_MAGMAOMAC_IDX] != NULL)
++        ? NID_magma_mac : 0;
+     if (ctx->ssl_mac_pkey_id[SSL_MD_MAGMAOMAC_IDX])
+         ctx->ssl_mac_secret_size[SSL_MD_MAGMAOMAC_IDX] = 32;
+     else
+         ctx->disabled_mac_mask |= SSL_MAGMAOMAC;
+ 
+-    ctx->ssl_mac_pkey_id[SSL_MD_KUZNYECHIKOMAC_IDX] = 0;
++    ctx->ssl_mac_pkey_id[SSL_MD_KUZNYECHIKOMAC_IDX] =
++        (ctx->ssl_digest_methods[SSL_MD_KUZNYECHIKOMAC_IDX] != NULL)
++        ? NID_kuznyechik_mac : 0;
+     if (ctx->ssl_mac_pkey_id[SSL_MD_KUZNYECHIKOMAC_IDX])
+         ctx->ssl_mac_secret_size[SSL_MD_KUZNYECHIKOMAC_IDX] = 32;
+     else
+         ctx->disabled_mac_mask |= SSL_KUZNYECHIKOMAC;
+ 
+-    ctx->disabled_auth_mask |= SSL_aGOST01 | SSL_aGOST12;
+-    ctx->disabled_auth_mask |= SSL_aGOST12;
+-    ctx->disabled_auth_mask |= SSL_aGOST12;
++    if (!is_keymgmt_fetchable(ctx, SN_id_GostR3410_2001))
++        ctx->disabled_auth_mask |= SSL_aGOST01 | SSL_aGOST12;
++    if (!is_keymgmt_fetchable(ctx, SN_id_GostR3410_2012_256))
++        ctx->disabled_auth_mask |= SSL_aGOST12;
++    if (!is_keymgmt_fetchable(ctx, SN_id_GostR3410_2012_512))
++        ctx->disabled_auth_mask |= SSL_aGOST12;
+     /*
+      * Disable GOST key exchange if no GOST signature algs are available *
+      */
+@@ -1770,6 +1803,8 @@ char *SSL_CIPHER_description(const SSL_CIPHER *cipher, char *buf, int len)
+         break;
+     /* New GOST ciphersuites have both SSL_aGOST12 and SSL_aGOST01 bits */
+     case (SSL_aGOST12 | SSL_aGOST01):
++    /* TLS 1.2 CTR_OMAC ciphersuites (RFC 9189) carry aGOST12 alone */
++    case SSL_aGOST12:
+         au = "GOST12";
+         break;
+     case SSL_aANY:
+@@ -1845,9 +1880,15 @@ char *SSL_CIPHER_description(const SSL_CIPHER *cipher, char *buf, int len)
+     case SSL_MAGMA:
+         enc = "MAGMA";
+         break;
++    case SSL_MAGMA_MGM:
++        enc = "MAGMAMGM";
++        break;
+     case SSL_KUZNYECHIK:
+         enc = "KUZNYECHIK";
+         break;
++    case SSL_KUZNYECHIK_MGM:
++        enc = "KUZNYECHIKMGM";
++        break;
+     case SSL_CHACHA20POLY1305:
+         enc = "CHACHA20/POLY1305(256)";
+         break;
+@@ -1889,6 +1930,10 @@ char *SSL_CIPHER_description(const SSL_CIPHER *cipher, char *buf, int len)
+     case SSL_GOST12_512:
+         mac = "GOST2012";
+         break;
++    case SSL_MAGMAOMAC:
++    case SSL_KUZNYECHIKOMAC:
++        mac = "GOST2012";
++        break;
+     default:
+         mac = "unknown";
+         break;
+diff --git a/ssl/ssl_local.h b/ssl/ssl_local.h
+index 37fbf87..aaec1db 100644
+--- a/ssl/ssl_local.h
++++ b/ssl/ssl_local.h
+@@ -221,6 +221,8 @@ typedef struct dgram_conn_lookup_st DGRAM_CONN_LOOKUP;
+ #define SSL_KUZNYECHIK 0x00800000U
+ #define SSL_SM4GCM 0x01000000U
+ #define SSL_SM4CCM 0x02000000U
++#define SSL_MAGMA_MGM 0x04000000U
++#define SSL_KUZNYECHIK_MGM 0x08000000U
+ 
+ #define SSL_AESGCM (SSL_AES128GCM | SSL_AES256GCM)
+ #define SSL_AESCCM (SSL_AES128CCM | SSL_AES256CCM | SSL_AES128CCM8 | SSL_AES256CCM8)
+@@ -310,6 +312,8 @@ typedef struct dgram_conn_lookup_st DGRAM_CONN_LOOKUP;
+  * (currently this also  goes into algorithm2)
+  */
+ #define TLS1_TLSTREE 0x20000
++#define TLS1_TLSTREE_S 0x80000
++#define TLS1_TLSTREE_L 0x100000
+ 
+ /* Ciphersuite supported in QUIC */
+ #define SSL_QUIC 0x00040000U
+@@ -435,9 +439,11 @@ typedef struct dgram_conn_lookup_st DGRAM_CONN_LOOKUP;
+ #define SSL_ENC_ARIA256GCM_IDX 21
+ #define SSL_ENC_MAGMA_IDX 22
+ #define SSL_ENC_KUZNYECHIK_IDX 23
+-#define SSL_ENC_SM4GCM_IDX 24
+-#define SSL_ENC_SM4CCM_IDX 25
+-#define SSL_ENC_NUM_IDX 26
++#define SSL_ENC_MAGMA_MGM_IDX 24
++#define SSL_ENC_KUZNYECHIK_MGM_IDX 25
++#define SSL_ENC_SM4GCM_IDX 26
++#define SSL_ENC_SM4CCM_IDX 27
++#define SSL_ENC_NUM_IDX 28
+ 
+ /*-
+  * SSL_kRSA <- RSA_ENC
+diff --git a/ssl/statem/statem_lib.c b/ssl/statem/statem_lib.c
+index e951dc7..969304e 100644
+--- a/ssl/statem/statem_lib.c
++++ b/ssl/statem/statem_lib.c
+@@ -497,10 +497,10 @@ MSG_PROCESS_RETURN tls_process_cert_verify(SSL_CONNECTION *s, PACKET *pkt)
+ #ifndef OPENSSL_NO_GOST
+     if (!SSL_USE_SIGALGS(s)
+         && ((PACKET_remaining(pkt) == 64
+-                && (EVP_PKEY_get_id(pkey) == NID_id_GostR3410_2001
+-                    || EVP_PKEY_get_id(pkey) == NID_id_GostR3410_2012_256))
++                && (EVP_PKEY_is_a(pkey, SN_id_GostR3410_2001)
++                    || EVP_PKEY_is_a(pkey, SN_id_GostR3410_2012_256)))
+             || (PACKET_remaining(pkt) == 128
+-                && EVP_PKEY_get_id(pkey) == NID_id_GostR3410_2012_512))) {
++                && EVP_PKEY_is_a(pkey, SN_id_GostR3410_2012_512)))) {
+         len = (unsigned int)PACKET_remaining(pkt);
+     } else
+ #endif
+@@ -545,10 +545,9 @@ MSG_PROCESS_RETURN tls_process_cert_verify(SSL_CONNECTION *s, PACKET *pkt)
+     }
+ #ifndef OPENSSL_NO_GOST
+     {
+-        int pktype = EVP_PKEY_get_id(pkey);
+-        if (pktype == NID_id_GostR3410_2001
+-            || pktype == NID_id_GostR3410_2012_256
+-            || pktype == NID_id_GostR3410_2012_512) {
++        if (EVP_PKEY_is_a(pkey, SN_id_GostR3410_2001)
++            || EVP_PKEY_is_a(pkey, SN_id_GostR3410_2012_256)
++            || EVP_PKEY_is_a(pkey, SN_id_GostR3410_2012_512)) {
+             if ((gost_data = OPENSSL_malloc(len)) == NULL)
+                 goto err;
+             BUF_reverse(gost_data, data, len);
+@@ -2014,8 +2013,6 @@ static int is_tls13_capable(const SSL_CONNECTION *s)
+         switch (i) {
+         case SSL_PKEY_DSA_SIGN:
+         case SSL_PKEY_GOST01:
+-        case SSL_PKEY_GOST12_256:
+-        case SSL_PKEY_GOST12_512:
+             continue;
+         default:
+             break;
+diff --git a/ssl/statem/statem_srvr.c b/ssl/statem/statem_srvr.c
+index 3018716..9fcb40f 100644
+--- a/ssl/statem/statem_srvr.c
++++ b/ssl/statem/statem_srvr.c
+@@ -4131,11 +4131,6 @@ static int tls_process_cke_gost(SSL_CONNECTION *s, PACKET *pkt)
+         /* SSLfatal() already called */
+         goto err;
+     }
+-    /* Check if pubkey from client certificate was used */
+-    if (EVP_PKEY_CTX_ctrl(pkey_ctx, -1, -1, EVP_PKEY_CTRL_PEER_KEY, 2,
+-            NULL)
+-        > 0)
+-        s->statem.no_cert_verify = 1;
+ 
+     ret = 1;
+ err:
+diff --git a/ssl/t1_lib.c b/ssl/t1_lib.c
+index 64a095c..bdaefd1 100644
+--- a/ssl/t1_lib.c
++++ b/ssl/t1_lib.c
+@@ -212,6 +212,8 @@ static const unsigned char ecformats_all[] = {
+     "?*X25519:?secp256r1 / "                                   \
+     "?X448:?secp384r1:?secp521r1 / "                           \
+     "?curveSM2 / "                                             \
++    "?GC256A:?GC256B:?GC256C:?GC256D:"                         \
++    "?GC512A:?GC512B:?GC512C / "                               \
+     "?ffdhe2048:?ffdhe3072"
+ 
+ static const uint16_t suiteb_curves[] = {
+@@ -2381,7 +2383,20 @@ int ssl_setup_sigalgs(SSL_CTX *ctx)
+         }
+ 
+         if (!EVP_PKEY_set_type(tmpkey, lu->sig)) {
+-            cache[i].available = 0;
++            /* No legacy ameth for provider-only types (e.g. GOST); try a
++             * provider-native fetch by name before giving up on it. */
++            const char *name = OBJ_nid2sn(lu->sig);
++
++            if (name != NULL) {
++                ERR_set_mark();
++                pctx = EVP_PKEY_CTX_new_from_name(ctx->libctx, name, ctx->propq);
++                ERR_pop_to_mark();
++            } else {
++                pctx = NULL;
++            }
++            if (pctx == NULL)
++                cache[i].available = 0;
++            EVP_PKEY_CTX_free(pctx);
+             continue;
+         }
+         pctx = EVP_PKEY_CTX_new_from_pkey(ctx->libctx, tmpkey, ctx->propq);
+@@ -2394,7 +2409,12 @@ int ssl_setup_sigalgs(SSL_CTX *ctx)
+     /* Now complete cache and tls12_sigalgs list with provider sig information */
+     cache_idx = OSSL_NELEM(sigalg_lookup_tbl);
+     for (i = 0; i < ctx->sigalg_list_len; i++) {
++        size_t idx;
+         TLS_SIGALG_INFO si = ctx->sigalg_list[i];
++
++        if (!ssl_cert_lookup_by_nid(OBJ_txt2nid(si.sigalg_name), &idx, ctx))
++            goto err;
++
+         cache[cache_idx].name = si.name;
+         cache[cache_idx].name12 = si.sigalg_name;
+         cache[cache_idx].sigalg = si.code_point;
+@@ -2402,7 +2422,7 @@ int ssl_setup_sigalgs(SSL_CTX *ctx)
+         cache[cache_idx].hash = si.hash_name ? OBJ_txt2nid(si.hash_name) : NID_undef;
+         cache[cache_idx].hash_idx = ssl_get_md_idx(cache[cache_idx].hash);
+         cache[cache_idx].sig = OBJ_txt2nid(si.sigalg_name);
+-        cache[cache_idx].sig_idx = (int)(i + SSL_PKEY_NUM);
++        cache[cache_idx].sig_idx = (int)idx;
+         cache[cache_idx].sigandhash = OBJ_txt2nid(si.sigalg_name);
+         cache[cache_idx].curve = NID_undef;
+         cache[cache_idx].mintls = TLS1_3_VERSION;
+@@ -3501,9 +3521,14 @@ static int tls12_sigalg_allowed(const SSL_CONNECTION *s, int op,
+     if (ssl_cert_is_disabled(SSL_CONNECTION_GET_CTX(s), lu->sig_idx))
+         return 0;
+ 
+-    if (lu->sig == NID_id_GostR3410_2012_256
+-        || lu->sig == NID_id_GostR3410_2012_512
+-        || lu->sig == NID_id_GostR3410_2001) {
++    /*
++     * GOST R 34.10-2012 sig algs for TLSv1.3 are handled below; DTLS keeps
++     * the stock behaviour (no GOST sig algs with DTLSv1.3).
++     */
++    if (lu->sig == NID_id_GostR3410_2001
++        || (SSL_CONNECTION_IS_DTLS(s)
++            && (lu->sig == NID_id_GostR3410_2012_256
++                || lu->sig == NID_id_GostR3410_2012_512))) {
+         int any_version = SSL_CONNECTION_IS_DTLS(s) ? DTLS_ANY_VERSION : TLS_ANY_VERSION;
+ 
+         /* We never allow GOST sig algs on the server with (D)TLSv1.3 */
+@@ -3543,6 +3568,17 @@ static int tls12_sigalg_allowed(const SSL_CONNECTION *s, int op,
+                 return 0;
+         }
+     }
++    /* TLS1.2 GOST sig algs could not be negotiated for the use in TLS1.3 */
++    if ((lu->sig == NID_id_GostR3410_2012_256 || lu->sig == NID_id_GostR3410_2012_512)
++        && (((s->server && SSL_CONNECTION_IS_TLS13(s)))
++            || (!s->server
++                && SSL_CONNECTION_GET_SSL(s)->method->version == TLS_ANY_VERSION
++                && s->s3.tmp.min_ver >= TLS1_3_VERSION))
++        && (strcmp(lu->name, TLSEXT_SIGALG_gostr34102012_256_intrinsic_name) == 0
++            || strcmp(lu->name, TLSEXT_SIGALG_gostr34102012_512_intrinsic_name) == 0
++            || strcmp(lu->name, TLSEXT_SIGALG_gostr34102012_256_gostr34112012_256_name) == 0
++            || strcmp(lu->name, TLSEXT_SIGALG_gostr34102012_512_gostr34112012_512_name) == 0))
++        return 0;
+ 
+     /* Finally see if security callback allows it */
+     secbits = sigalg_security_bits(SSL_CONNECTION_GET_CTX(s), lu);
+diff --git a/ssl/t1_trce.c b/ssl/t1_trce.c
+index d9e6c9f..ec08c67 100644
+--- a/ssl/t1_trce.c
++++ b/ssl/t1_trce.c
+@@ -454,6 +454,11 @@ static const ssl_trace_tbl ssl_ciphers_tbl[] = {
+     { 0xC0B5, TLS1_3_RFC_SHA384_SHA384 },
+     { 0xC100, "GOST2012-KUZNYECHIK-KUZNYECHIKOMAC" },
+     { 0xC101, "GOST2012-MAGMA-MAGMAOMAC" },
++    /* RFC 9367 */
++    { 0xC103, TLS1_RFC_GOSTR341112_256_WITH_KUZNYECHIK_MGM_L },
++    { 0xC104, TLS1_RFC_GOSTR341112_256_WITH_MAGMA_MGM_L },
++    { 0xC105, TLS1_RFC_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S },
++    { 0xC106, TLS1_RFC_GOSTR341112_256_WITH_MAGMA_MGM_S },
+ };
+ 
+ /* Compression methods */
+@@ -609,6 +614,14 @@ static const ssl_trace_tbl ssl_sigalg_tbl[] = {
+     { TLSEXT_SIGALG_gostr34102012_256_gostr34112012_256, TLSEXT_SIGALG_gostr34102012_256_gostr34112012_256_name },
+     { TLSEXT_SIGALG_gostr34102012_512_gostr34112012_512, TLSEXT_SIGALG_gostr34102012_512_gostr34112012_512_name },
+     { TLSEXT_SIGALG_gostr34102001_gostr3411, TLSEXT_SIGALG_gostr34102001_gostr3411_name },
++    /* RFC 9367 */
++    { TLSEXT_SIGALG_gostr34102012_256a, TLSEXT_SIGALG_gostr34102012_256a_name },
++    { TLSEXT_SIGALG_gostr34102012_256b, TLSEXT_SIGALG_gostr34102012_256b_name },
++    { TLSEXT_SIGALG_gostr34102012_256c, TLSEXT_SIGALG_gostr34102012_256c_name },
++    { TLSEXT_SIGALG_gostr34102012_256d, TLSEXT_SIGALG_gostr34102012_256d_name },
++    { TLSEXT_SIGALG_gostr34102012_512a, TLSEXT_SIGALG_gostr34102012_512a_name },
++    { TLSEXT_SIGALG_gostr34102012_512b, TLSEXT_SIGALG_gostr34102012_512b_name },
++    { TLSEXT_SIGALG_gostr34102012_512c, TLSEXT_SIGALG_gostr34102012_512c_name },
+     { TLSEXT_SIGALG_sm2sig_sm3, TLSEXT_SIGALG_sm2sig_sm3_name },
+     { TLSEXT_SIGALG_ed25519, TLSEXT_SIGALG_ed25519_name },
+     { TLSEXT_SIGALG_ed448, TLSEXT_SIGALG_ed448_name },
+diff --git a/ssl/tls13_enc.c b/ssl/tls13_enc.c
+index 8706459..0356952 100644
+--- a/ssl/tls13_enc.c
++++ b/ssl/tls13_enc.c
+@@ -442,26 +442,27 @@ static int derive_secret_key_and_iv(SSL_CONNECTION *s, const EVP_MD *md,
+         *ivlen = *taglen = (size_t)mac_mdleni;
+         *keylen = s->s3.tmp.new_mac_secret_size;
+     } else {
+-
++        uint32_t algenc;
+         *keylen = EVP_CIPHER_get_key_length(ciph);
+ 
++        if (s->s3.tmp.new_cipher != NULL) {
++            algenc = s->s3.tmp.new_cipher->algorithm_enc;
++        } else if (s->session->cipher != NULL) {
++            /* We've not selected a cipher yet - we must be doing early data */
++            algenc = s->session->cipher->algorithm_enc;
++        } else if (s->psksession != NULL && s->psksession->cipher != NULL) {
++            /* We must be doing early data with out-of-band PSK */
++            algenc = s->psksession->cipher->algorithm_enc;
++        } else {
++            SSLfatal(s, SSL_AD_INTERNAL_ERROR, ERR_R_EVP_LIB);
++            return 0;
++        }
++
+         mode = EVP_CIPHER_get_mode(ciph);
+         if (mode == EVP_CIPH_CCM_MODE) {
+-            uint32_t algenc;
+ 
+             *ivlen = EVP_CCM_TLS_IV_LEN;
+-            if (s->s3.tmp.new_cipher != NULL) {
+-                algenc = s->s3.tmp.new_cipher->algorithm_enc;
+-            } else if (s->session->cipher != NULL) {
+-                /* We've not selected a cipher yet - we must be doing early data */
+-                algenc = s->session->cipher->algorithm_enc;
+-            } else if (s->psksession != NULL && s->psksession->cipher != NULL) {
+-                /* We must be doing early data with out-of-band PSK */
+-                algenc = s->psksession->cipher->algorithm_enc;
+-            } else {
+-                SSLfatal(s, SSL_AD_INTERNAL_ERROR, ERR_R_EVP_LIB);
+-                return 0;
+-            }
++
+             if (algenc & (SSL_AES128CCM8 | SSL_AES256CCM8))
+                 *taglen = EVP_CCM8_TLS_TAG_LEN;
+             else
+@@ -471,6 +472,12 @@ static int derive_secret_key_and_iv(SSL_CONNECTION *s, const EVP_MD *md,
+ 
+             if (mode == EVP_CIPH_GCM_MODE) {
+                 *taglen = EVP_GCM_TLS_TAG_LEN;
++#ifndef OPENSSL_NO_GOST
++            } else if (algenc & SSL_MAGMA_MGM) {
++                *taglen = EVP_MAGMA_TLS_TAG_LEN;
++            } else if (algenc & SSL_KUZNYECHIK_MGM) {
++                *taglen = EVP_KUZNYECHIK_TLS_TAG_LEN;
++#endif
+             } else {
+                 /* CHACHA20P-POLY1305 */
+                 *taglen = EVP_CHACHAPOLY_TLS_TAG_LEN;
+diff --git a/util/perl/OpenSSL/paramnames.pm b/util/perl/OpenSSL/paramnames.pm
+index 93ed49e..441e15d 100644
+--- a/util/perl/OpenSSL/paramnames.pm
++++ b/util/perl/OpenSSL/paramnames.pm
+@@ -28,6 +28,7 @@ my %params = (
+     'OSSL_PROV_PARAM_CORE_VERSION' =>         "openssl-version",# utf8_ptr
+     'OSSL_PROV_PARAM_CORE_PROV_NAME' =>       "provider-name",  # utf8_ptr
+     'OSSL_PROV_PARAM_CORE_MODULE_FILENAME' => "module-filename",# utf8_ptr
++    'OSSL_PROV_PARAM_CORE_GOST_PATCH' =>      "gost-patch",     # utf8_ptr
+ 
+ # Well known parameter names that Providers can define
+     'OSSL_PROV_PARAM_NAME' =>               "name",               # utf8_ptr
+@@ -155,6 +156,7 @@ my %params = (
+     'OSSL_CIPHER_PARAM_ALGORITHM_ID_PARAMS_OLD' => "alg_id_param", # octet_string
+     'OSSL_CIPHER_PARAM_XTS_STANDARD' =>         "xts_standard",# utf8_string
+     'OSSL_CIPHER_PARAM_ENCRYPT_THEN_MAC' =>     "encrypt-then-mac",# int, 0 or 1
++    'OSSL_CIPHER_PARAM_CIPHER_WITH_MAC' =>      "cipher-with-mac", # int, 0 or 1
+     'OSSL_CIPHER_HMAC_PARAM_MAC' =>             "*OSSL_CIPHER_PARAM_AEAD_TAG",
+ 
+     'OSSL_CIPHER_PARAM_TLS1_MULTIBLOCK_MAX_SEND_FRAGMENT' =>  "tls1multi_maxsndfrag",# uint
+@@ -166,9 +168,18 @@ my %params = (
+     'OSSL_CIPHER_PARAM_TLS1_MULTIBLOCK_ENC_IN' =>             "tls1multi_encin",     # octet_string
+     'OSSL_CIPHER_PARAM_TLS1_MULTIBLOCK_ENC_LEN' =>            "tls1multi_enclen",    # size_t
+ 
++    # gost cipher parameters
++    'OSSL_CIPHER_PARAM_KEY_MESH' =>     "key-mesh",            # uint
++    'OSSL_CIPHER_PARAM_PBE_PRF' =>      "pbe-prf",             # int
++    'OSSL_CIPHER_PARAM_SBOX' =>         "sbox",                # utf8_string
++    'OSSL_CIPHER_PARAM_TLSTREE' =>      "tlstree",             # octet_string
++    'OSSL_CIPHER_PARAM_TLSTREE_MODE' => "tlstree-mode",        # utf8_string
++    'OSSL_CIPHER_PARAM_UNPROTECTED' =>  "unprotected",         # octet_ptr, STACK_OF(X509_ATTRIBUTE) *
++
+ # digest parameters
+     'OSSL_DIGEST_PARAM_XOFLEN' =>       "xoflen",       # size_t
+     'OSSL_DIGEST_PARAM_SSL3_MS' =>      "ssl3-ms",      # octet string
++    'OSSL_DIGEST_PARAM_TLSTREE' =>      "tlstree",      # octet string
+     'OSSL_DIGEST_PARAM_PAD_TYPE' =>     "pad-type",     # uint
+     'OSSL_DIGEST_PARAM_MICALG' =>       "micalg",       # utf8 string
+     'OSSL_DIGEST_PARAM_BLOCK_SIZE' =>   "blocksize",    # size_t
+@@ -338,6 +349,7 @@ my %params = (
+     'OSSL_PKEY_PARAM_ALGORITHM_ID' =>        '*OSSL_ALG_PARAM_ALGORITHM_ID',
+     'OSSL_PKEY_PARAM_ALGORITHM_ID_PARAMS' => '*OSSL_ALG_PARAM_ALGORITHM_ID_PARAMS',
+     'OSSL_PKEY_PARAM_CMS_RI_TYPE' =>         "ri-type", # integer
++    'OSSL_PKEY_PARAM_CMS_SIGNATURE_ALGORITHM_ID' => "cms-signature-algorithm-id", # octet string
+     'OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM' => "kemri-kdf-alg",
+ 
+ # Diffie-Hellman/DSA Parameters

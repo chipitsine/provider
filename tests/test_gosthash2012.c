@@ -1,0 +1,189 @@
+/*
+ * Copyright (c) 2026 The gost-provider Authors
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Based on test_gosthash2012.c of gost-engine
+ * (https://github.com/gost-engine/engine).
+ */
+
+/*
+ * GOST R 34.11-2012 ("Streebog") known-answer test, through the
+ * public EVP digest ("md_gost12_256" / "md_gost12_512") fetched
+ * from the "gost" provider -- unlike test_gosthash.c (GOST94),
+ * Streebog has no configurable S-box parameter set, so testing via
+ * the real EVP_MD applications actually use is both possible and
+ * preferable to calling the internal gosthash2012.c struct API
+ * directly (which is what gost-engine's original test_gosthash2012
+ * did -- ported here to go through EVP/the provider instead).
+ *
+ * Reference: RFC 6986 "GOST R 34.11-2012: Hash Function", section
+ * 10 (test vectors 10.1 -- 256/512-bit digest of the digit string
+ * M1 -- and 10.2 -- digest of the Cyrillic message M2). Equivalent
+ * to ГОСТ Р 34.11-2012 ("Стрибог").
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include <openssl/evp.h>
+#include <openssl/provider.h>
+
+typedef unsigned char byte;
+
+static void hexdump(FILE *f, const char *title, const unsigned char *s, int l)
+{
+    int n = 0;
+
+    fprintf(f, "%s", title);
+    for (; n < l; ++n) {
+        if ((n % 16) == 0)
+            fprintf(f, "\n%04x", n);
+        fprintf(f, " %02x", s[n]);
+    }
+    fprintf(f, "\n");
+}
+
+static int test(const char *digestname, const byte *data, size_t data_len,
+                 const byte *expected_digest, size_t digest_size_bytes)
+{
+    EVP_MD *md;
+    unsigned char digest[64];
+    unsigned int digest_len = 0;
+    int ok;
+
+    md = EVP_MD_fetch(NULL, digestname, NULL);
+    if (md == NULL) {
+        fprintf(stderr, "Could not fetch digest %s from provider\n", digestname);
+        return 0;
+    }
+
+    ok = EVP_Digest(data, data_len, digest, &digest_len, md, NULL);
+    EVP_MD_free(md);
+
+    if (!ok) {
+        fprintf(stderr, "EVP_Digest(%s) failed\n", digestname);
+        return 0;
+    }
+
+    if (digest_len != digest_size_bytes
+        || memcmp(digest, expected_digest, digest_size_bytes)) {
+        hexdump(stdout, "Data to digest", data, data_len);
+        hexdump(stdout, "Calculated digest", digest, digest_len);
+        hexdump(stdout, "Expected digest", expected_digest, digest_size_bytes);
+        fprintf(stderr, "%s: digest does not match expected value\n", digestname);
+        return 0;
+    }
+
+    return 1;
+}
+
+static void revert(byte *buffer, size_t len)
+{
+    size_t i = 0;
+    byte c;
+
+    for (; i < len / 2; ++i) {
+        c = buffer[i];
+        buffer[i] = buffer[len - i - 1];
+        buffer[len - i - 1] = c;
+    }
+}
+
+int main(void)
+{
+    int ret = 1;
+    int r = 0;
+
+    /* RFC 6986 section 10.1 */
+    byte rfc6986_10_1_m[] = {
+        0x32, 0x31, 0x30, 0x39, 0x38, 0x37, 0x36, 0x35,
+        0x34, 0x33, 0x32, 0x31, 0x30, 0x39, 0x38, 0x37,
+        0x36, 0x35, 0x34, 0x33, 0x32, 0x31, 0x30, 0x39,
+        0x38, 0x37, 0x36, 0x35, 0x34, 0x33, 0x32, 0x31,
+        0x30, 0x39, 0x38, 0x37, 0x36, 0x35, 0x34, 0x33,
+        0x32, 0x31, 0x30, 0x39, 0x38, 0x37, 0x36, 0x35,
+        0x34, 0x33, 0x32, 0x31, 0x30, 0x39, 0x38, 0x37,
+        0x36, 0x35, 0x34, 0x33, 0x32, 0x31, 0x30
+    };
+
+    byte rfc6986_10_1_512_h[] = {
+        0x48, 0x6f, 0x64, 0xc1, 0x91, 0x78, 0x79, 0x41,
+        0x7f, 0xef, 0x08, 0x2b, 0x33, 0x81, 0xa4, 0xe2,
+        0x11, 0xc3, 0x24, 0xf0, 0x74, 0x65, 0x4c, 0x38,
+        0x82, 0x3a, 0x7b, 0x76, 0xf8, 0x30, 0xad, 0x00,
+        0xfa, 0x1f, 0xba, 0xe4, 0x2b, 0x12, 0x85, 0xc0,
+        0x35, 0x2f, 0x22, 0x75, 0x24, 0xbc, 0x9a, 0xb1,
+        0x62, 0x54, 0x28, 0x8d, 0xd6, 0x86, 0x3d, 0xcc,
+        0xd5, 0xb9, 0xf5, 0x4a, 0x1a, 0xd0, 0x54, 0x1b
+    };
+
+    byte rfc6986_10_1_256_h[] = {
+        0x00, 0x55, 0x7b, 0xe5, 0xe5, 0x84, 0xfd, 0x52,
+        0xa4, 0x49, 0xb1, 0x6b, 0x02, 0x51, 0xd0, 0x5d,
+        0x27, 0xf9, 0x4a, 0xb7, 0x6c, 0xba, 0xa6, 0xda,
+        0x89, 0x0b, 0x59, 0xd8, 0xef, 0x1e, 0x15, 0x9d
+    };
+
+    /* RFC 6986 section 10.2 (Cyrillic message M2) */
+    byte rfc6986_10_2_m[] = {
+        0xfb, 0xe2, 0xe5, 0xf0, 0xee, 0xe3, 0xc8, 0x20,
+        0xfb, 0xea, 0xfa, 0xeb, 0xef, 0x20, 0xff, 0xfb,
+        0xf0, 0xe1, 0xe0, 0xf0, 0xf5, 0x20, 0xe0, 0xed,
+        0x20, 0xe8, 0xec, 0xe0, 0xeb, 0xe5, 0xf0, 0xf2,
+        0xf1, 0x20, 0xff, 0xf0, 0xee, 0xec, 0x20, 0xf1,
+        0x20, 0xfa, 0xf2, 0xfe, 0xe5, 0xe2, 0x20, 0x2c,
+        0xe8, 0xf6, 0xf3, 0xed, 0xe2, 0x20, 0xe8, 0xe6,
+        0xee, 0xe1, 0xe8, 0xf0, 0xf2, 0xd1, 0x20, 0x2c,
+        0xe8, 0xf0, 0xf2, 0xe5, 0xe2, 0x20, 0xe5, 0xd1
+    };
+
+    byte rfc6986_10_2_512_h[] = {
+        0x28, 0xfb, 0xc9, 0xba, 0xda, 0x03, 0x3b, 0x14,
+        0x60, 0x64, 0x2b, 0xdc, 0xdd, 0xb9, 0x0c, 0x3f,
+        0xb3, 0xe5, 0x6c, 0x49, 0x7c, 0xcd, 0x0f, 0x62,
+        0xb8, 0xa2, 0xad, 0x49, 0x35, 0xe8, 0x5f, 0x03,
+        0x76, 0x13, 0x96, 0x6d, 0xe4, 0xee, 0x00, 0x53,
+        0x1a, 0xe6, 0x0f, 0x3b, 0x5a, 0x47, 0xf8, 0xda,
+        0xe0, 0x69, 0x15, 0xd5, 0xf2, 0xf1, 0x94, 0x99,
+        0x6f, 0xca, 0xbf, 0x26, 0x22, 0xe6, 0x88, 0x1e
+    };
+
+    byte rfc6986_10_2_256_h[] = {
+        0x50, 0x8f, 0x7e, 0x55, 0x3c, 0x06, 0x50, 0x1d,
+        0x74, 0x9a, 0x66, 0xfc, 0x28, 0xc6, 0xca, 0xc0,
+        0xb0, 0x05, 0x74, 0x6d, 0x97, 0x53, 0x7f, 0xa8,
+        0x5d, 0x9e, 0x40, 0x90, 0x4e, 0xfe, 0xd2, 0x9d
+    };
+
+    revert(rfc6986_10_1_m, sizeof(rfc6986_10_1_m));
+    revert(rfc6986_10_1_512_h, sizeof(rfc6986_10_1_512_h));
+    r = test("md_gost12_512", rfc6986_10_1_m, sizeof(rfc6986_10_1_m),
+             rfc6986_10_1_512_h, sizeof(rfc6986_10_1_512_h));
+    if (r != 1)
+        goto exit_return;
+
+    revert(rfc6986_10_1_256_h, sizeof(rfc6986_10_1_256_h));
+    r = test("md_gost12_256", rfc6986_10_1_m, sizeof(rfc6986_10_1_m),
+             rfc6986_10_1_256_h, sizeof(rfc6986_10_1_256_h));
+    if (r != 1)
+        goto exit_return;
+
+    revert(rfc6986_10_2_m, sizeof(rfc6986_10_2_m));
+    revert(rfc6986_10_2_512_h, sizeof(rfc6986_10_2_512_h));
+    r = test("md_gost12_512", rfc6986_10_2_m, sizeof(rfc6986_10_2_m),
+             rfc6986_10_2_512_h, sizeof(rfc6986_10_2_512_h));
+    if (r != 1)
+        goto exit_return;
+
+    revert(rfc6986_10_2_256_h, sizeof(rfc6986_10_2_256_h));
+    r = test("md_gost12_256", rfc6986_10_2_m, sizeof(rfc6986_10_2_m),
+             rfc6986_10_2_256_h, sizeof(rfc6986_10_2_256_h));
+    if (r != 1)
+        goto exit_return;
+
+    ret = 0;
+    printf("All tests passed!\n");
+
+exit_return:
+    return ret;
+}

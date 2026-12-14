@@ -1,0 +1,42 @@
+name: CI
+on:
+    push:
+    pull_request:
+    workflow_dispatch:
+
+jobs:
+    build:
+        runs-on: ${{ matrix.os }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - compiler: gcc
+                      arch: amd64
+                      os: ubuntu-latest
+                    - compiler: clang
+                      arch: amd64
+                      os: ubuntu-latest
+                    - compiler: gcc
+                      arch: arm64
+                      os: ubuntu-24.04-arm
+                    - compiler: clang
+                      arch: arm64
+                      os: ubuntu-24.04-arm
+        name: ${{ matrix.compiler }} (${{ matrix.arch }})
+        env:
+            CC: ${{ matrix.compiler }}
+        steps:
+            - uses: actions/checkout@v5
+
+            - run: |
+                sudo apt-get update
+                sudo apt install -y clang libtest2-suite-perl tcl
+
+            - run: |
+                PREFIX=~/opt .github/build-openssl.sh
+                cmake -DOPENSSL_ROOT_DIR=~/opt .
+                make
+                
+            - run: |
+                make tcl_tests
