@@ -32,7 +32,7 @@ GOST_KEY *GOST_KEY_new(void *provctx, int type)
 void GOST_KEY_free(GOST_KEY *key)
 {
     if (key != NULL) {
-        EC_POINT_free(key->pubkey);
+        EC_POINT_free(key->pub.point);
         BN_clear_free(key->pkey);
         EC_GROUP_free(key->group);
         OPENSSL_clear_free(key, sizeof(*key));
@@ -43,7 +43,7 @@ const EC_POINT *GOST_KEY_get_public(const GOST_KEY *key)
 {
     if (key == NULL)
         return NULL;
-    return key->pubkey;
+    return key->pub.point;
 }
 
 const BIGNUM *GOST_KEY_get_private(const GOST_KEY *key)
@@ -174,10 +174,10 @@ int GOST_KEY_set_public_key(GOST_KEY *key, const EC_POINT *point)
     if (key == NULL || point == NULL)
         return OSSL_ERR;
 
-    EC_POINT_free(key->pubkey);
-    key->pubkey = EC_POINT_dup(point, key->group);
-    key->pubkey_in_subgroup = 0; /* not known: callers that know set it */
-    if (key->pubkey == NULL)
+    EC_POINT_free(key->pub.point);
+    key->pub.point = EC_POINT_dup(point, key->group);
+    key->pub.in_subgroup = 0; /* not known: callers that know set it */
+    if (key->pub.point == NULL)
         return OSSL_ERR;
 
     return OSSL_OK;
@@ -263,9 +263,9 @@ GOST_KEY *GOST_KEY_dupex(const GOST_KEY *key, int selection)
         goto err;
 
     if (selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) {
-        if (GOST_KEY_set_public_key(ret, key->pubkey) != OSSL_OK) 
+        if (GOST_KEY_set_public_key(ret, key->pub.point) != OSSL_OK) 
             goto err;
-        ret->pubkey_in_subgroup = key->pubkey_in_subgroup;
+        ret->pub.in_subgroup = key->pub.in_subgroup;
     }
 
     if (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) {
@@ -294,10 +294,10 @@ GOST_KEY *GOST_KEY_dup(const GOST_KEY *key)
     if (ret->group == NULL) 
         goto err;
 
-    if (key->pubkey != NULL) {
-        if (GOST_KEY_set_public_key(ret, key->pubkey) != OSSL_OK)
+    if (key->pub.point != NULL) {
+        if (GOST_KEY_set_public_key(ret, key->pub.point) != OSSL_OK)
             goto err;
-        ret->pubkey_in_subgroup = key->pubkey_in_subgroup;
+        ret->pub.in_subgroup = key->pub.in_subgroup;
     }
 
     if (key->pkey != NULL && 
@@ -323,9 +323,9 @@ int GOST_KEY_match(const GOST_KEY *a, const GOST_KEY *b, int selection)
         return 0;
 
     if (selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) {
-        if (a->pubkey == NULL || b->pubkey == NULL)
+        if (a->pub.point == NULL || b->pub.point == NULL)
             return 0;
-        if (EC_POINT_cmp(a->group, a->pubkey, b->pubkey, NULL) != 0)
+        if (EC_POINT_cmp(a->group, a->pub.point, b->pub.point, NULL) != 0)
             return 0;
     }
 
@@ -343,7 +343,7 @@ static int GOST_KEY_public_check(const GOST_KEY *key, BN_CTX *ctx)
 {
     BIGNUM *x, *y, *p, *order;
     
-    if (key->pubkey == NULL || key->group == NULL)
+    if (key->pub.point == NULL || key->group == NULL)
         return OSSL_ERR;
 
     if ((x = BN_CTX_get(ctx)) == NULL ||
@@ -354,15 +354,17 @@ static int GOST_KEY_public_check(const GOST_KEY *key, BN_CTX *ctx)
         return OSSL_ERR;
     }
 
-    if (EC_POINT_is_at_infinity(key->group, key->pubkey) ||
-        EC_POINT_is_on_curve(key->group, key->pubkey, ctx) <= 0 ||
-        !EC_POINT_get_affine_coordinates(key->group, key->pubkey, x, y, ctx) ||
+    if (EC_POINT_is_at_infinity(key->group, key->pub.point) ||
+        EC_POINT_is_on_curve(key->group, key->pub.point, ctx) <= 0 ||
+        !EC_POINT_get_affine_coordinates(key->group, key->pub.point,
+                                         x, y, ctx) ||
         !EC_GROUP_get_curve(key->group, p, NULL, NULL, ctx) ||
         (BN_cmp(x, p) >= 0 || BN_cmp(y, p) >= 0) ||
         !EC_GROUP_get_order(key->group, order, NULL) ||
         (BN_cmp(order, BN_value_one()) <= 0) ||
-        (!key->pubkey_in_subgroup &&
-         gost_ec_point_in_subgroup(key->group, key->pubkey, ctx) != OSSL_OK)) {
+        (!key->pub.in_subgroup &&
+         gost_ec_point_in_subgroup(key->group, key->pub.point, ctx)
+             != OSSL_OK)) {
     
         return OSSL_ERR;
     }
@@ -395,14 +397,14 @@ static int GOST_KEY_keypair_check(const GOST_KEY *key, BN_CTX *ctx)
     EC_POINT *tmp_key;
     int ret = OSSL_ERR;
 
-    if (key->group == NULL || key->pubkey == NULL || key->pkey == NULL)
+    if (key->group == NULL || key->pub.point == NULL || key->pkey == NULL)
         return OSSL_ERR;
     
     if ((tmp_key = EC_POINT_new(key->group)) == NULL)
         return OSSL_ERR;
 
     if (EC_POINT_mul(key->group, tmp_key, key->pkey, NULL, NULL, ctx) &&
-        EC_POINT_cmp(key->group, key->pubkey, tmp_key, ctx) == 0) {
+        EC_POINT_cmp(key->group, key->pub.point, tmp_key, ctx) == 0) {
         
         ret = OSSL_OK;
     }
@@ -636,9 +638,9 @@ int gost_set_raw_pub_key(GOST_KEY *key, const unsigned char *buf, size_t buflen)
         goto end;
     }
 
-    EC_POINT_free(key->pubkey);
-    key->pubkey = point;
-    key->pubkey_in_subgroup = 1;
+    EC_POINT_free(key->pub.point);
+    key->pub.point = point;
+    key->pub.in_subgroup = 1;
     point = NULL;
     ret = OSSL_OK;
 
@@ -704,7 +706,7 @@ int gost_get_raw_pub_key(const GOST_KEY *key, unsigned char **out, size_t *outle
     if (key == NULL || outlen == NULL)
         return OSSL_ERR;
 
-    if (key->pubkey == NULL || key->group == NULL)
+    if (key->pub.point == NULL || key->group == NULL)
         return OSSL_ERR;
 
     half = (EC_GROUP_get_degree(key->group) + 7) >> 3;
@@ -733,7 +735,8 @@ int gost_get_raw_pub_key(const GOST_KEY *key, unsigned char **out, size_t *outle
     
     if ((X = BN_new()) == NULL ||
         (Y = BN_new()) == NULL ||
-        !EC_POINT_get_affine_coordinates(key->group, key->pubkey, X, Y, NULL)) {
+        !EC_POINT_get_affine_coordinates(key->group, key->pub.point,
+                                         X, Y, NULL)) {
         goto end;
     }
 

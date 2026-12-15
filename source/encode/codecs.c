@@ -624,7 +624,7 @@ static int internal_print_gost_ec_pub(BIO *out, const GOST_KEY *key)
     BN_CTX *ctx;
     int ret = 0;
 
-    if (key == NULL || key->group == NULL || key->pubkey == NULL)
+    if (key == NULL || key->group == NULL || key->pub.point == NULL)
         return 0;
 
     if (!is_gost_pkey_nid(key->type))
@@ -637,7 +637,7 @@ static int internal_print_gost_ec_pub(BIO *out, const GOST_KEY *key)
     X = BN_CTX_get(ctx);
     Y = BN_CTX_get(ctx);
     if (X == NULL || Y == NULL ||
-        !EC_POINT_get_affine_coordinates(key->group, key->pubkey, X, Y, ctx))
+        !EC_POINT_get_affine_coordinates(key->group, key->pub.point, X, Y, ctx))
         goto err;
 
     BIO_printf(out, "Public key:\n");
@@ -880,7 +880,8 @@ int gost_ec_pub_encode_bio(const GOST_KEY *key, BIO *bio)
     if (bio == NULL || key == NULL)
         return OSSL_ERR;
 
-    if (key->type == NID_undef || key->group == NULL || key->pubkey == NULL) {
+    if (key->type == NID_undef || key->group == NULL
+        || key->pub.point == NULL) {
         return OSSL_ERR;
     }
 

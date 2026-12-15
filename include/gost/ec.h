@@ -53,13 +53,16 @@ const EC_GROUP *GOST_GROUPS_find(const GOST_GROUPS *ctx, int nid);
 struct gost_key_st {
     int type;
     EC_GROUP *group; /* group parameters */
-    EC_POINT *pubkey; /* public key */
     /*
-     * pubkey is known to be in the subgroup of order q: computed from the
-     * private key or checked on import (gost_set_raw_pub_key()). Lets
-     * gost_ec_verify() skip repeating the check; 0 means "not known".
+     * The public key point and whether it is known to lie in the subgroup
+     * of order q. It is known when the point is computed from the private
+     * key or checked on import (gost_set_raw_pub_key()), so
+     * gost_ec_verify() checks only points that came another way.
      */
-    int pubkey_in_subgroup;
+    struct {
+        EC_POINT *point; /* public key value */
+        int in_subgroup; /* 1: known to be in the subgroup, 0: not known */
+    } pub; /* public key */
     BIGNUM *pkey; /* private key */
     /*
      * provider context (needed for fetching parameters and random data

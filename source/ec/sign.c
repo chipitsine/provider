@@ -267,7 +267,7 @@ int gost_ec_verify(const GOST_KEY *key,
     }
 
     group = key->group;
-    pub_key = key->pubkey;
+    pub_key = key->pub.point;
     half = GOST_KEY_signature_size(key);
     if (group == NULL || pub_key == NULL || half <= 0) {
         GOST_error(GOST_R_KEY_IS_NOT_INITIALIZED);
@@ -280,9 +280,9 @@ int gost_ec_verify(const GOST_KEY *key,
 
     /*
      * Every way a public key gets into a GOST_KEY checks this already
-     * (pubkey_in_subgroup); a key that came another way is checked here.
+     * (pub.in_subgroup); a key that came another way is checked here.
      */
-    if (!key->pubkey_in_subgroup
+    if (!key->pub.in_subgroup
         && gost_ec_point_in_subgroup(group, pub_key, NULL) != OSSL_OK) {
         GOST_error(GOST_R_PUBLIC_KEY_NOT_IN_SUBGROUP);
         return OSSL_ERR;
@@ -439,7 +439,7 @@ int gost_ec_compute_public(GOST_KEY *key)
         GOST_error(ERR_R_EC_LIB);
         goto err;
     }
-    key->pubkey_in_subgroup = 1; /* d*P */
+    key->pub.in_subgroup = 1; /* d*P */
     ok = OSSL_OK;
  err:
     if (pub_key)

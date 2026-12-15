@@ -109,7 +109,7 @@ static int ecdhe_set_peer(void *vctx, void *provkey)
     if (ctx == NULL || ctx->key == NULL)
         return OSSL_ERR;
 
-    if (peer == NULL || peer->pubkey == NULL)
+    if (peer == NULL || peer->pub.point == NULL)
         return OSSL_ERR;
 
     if (GOST_KEY_match(ctx->key, peer,
