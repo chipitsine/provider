@@ -400,6 +400,15 @@ add_test(NAME sign/verify-with-provider COMMAND test_sign)
 set_tests_properties(sign/verify-with-provider
   PROPERTIES ENVIRONMENT "${TEST_ENVIRONMENT_PROVIDER}")
 
+# Public keys outside the prime-order subgroup (cofactor h = 4 parameter
+# sets) are rejected on every import path (GHSA-c92j-m65q-j326 of
+# gost-engine).
+add_executable(test_subgroup tests/test_subgroup.c)
+target_link_libraries(test_subgroup OpenSSL::Crypto)
+add_test(NAME subgroup-with-provider COMMAND test_subgroup)
+set_tests_properties(subgroup-with-provider
+  PROPERTIES ENVIRONMENT "${TEST_ENVIRONMENT_PROVIDER}")
+
 # OSSL_OP_KEM (source/kem/kem.c): encapsulate/decapsulate round-trip, the
 # "auth" variant, non-determinism, and tamper rejection. Previously read
 # but never exercised end to end.

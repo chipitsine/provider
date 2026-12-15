@@ -101,6 +101,8 @@ void gost_raise_data(const char *file, int line, const char *func,
 #define GOST_R_OPENSSL_NOT_PATCHED 131
 #define GOST_R_OPENSSL_VERSION_MISMATCH 132
 #define GOST_R_NO_PARAMSET 133
+#define GOST_R_PUBLIC_KEY_NOT_IN_SUBGROUP 134
+#define GOST_R_INVALID_PUBLIC_KEY_ENCODING 135
 
 /* OSSL_FUNC_provider_get_reason_strings */
 const OSSL_ITEM *GOST_get_strings(void *provctx);

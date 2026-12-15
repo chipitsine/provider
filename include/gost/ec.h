@@ -54,6 +54,12 @@ struct gost_key_st {
     int type;
     EC_GROUP *group; /* group parameters */
     EC_POINT *pubkey; /* public key */
+    /*
+     * pubkey is known to be in the subgroup of order q: computed from the
+     * private key or checked on import (gost_set_raw_pub_key()). Lets
+     * gost_ec_verify() skip repeating the check; 0 means "not known".
+     */
+    int pubkey_in_subgroup;
     BIGNUM *pkey; /* private key */
     /*
      * provider context (needed for fetching parameters and random data

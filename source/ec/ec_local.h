@@ -99,5 +99,8 @@ int gost_ec_compute_public(GOST_KEY *key);
  */
 int gost_ec_point_mul(const EC_GROUP *group, EC_POINT *r, const BIGNUM *n,
                       const EC_POINT *q, const BIGNUM *m, BN_CTX *ctx);
+/* q*point == O: point (on the curve) is in the subgroup of order q */
+int gost_ec_point_in_subgroup(const EC_GROUP *group, const EC_POINT *point,
+                              BN_CTX *ctx);
 
 #endif /* GOST_EC_LOCAL_H */

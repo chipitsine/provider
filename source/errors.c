@@ -50,6 +50,8 @@ static const OSSL_ITEM gost_str_reasons[] = {
     { GOST_R_OPENSSL_NOT_PATCHED, C("openssl not patched for gost-provider") },
     { GOST_R_OPENSSL_VERSION_MISMATCH, C("openssl version mismatch") },
     { GOST_R_NO_PARAMSET, C("paramset not specified") },
+    { GOST_R_PUBLIC_KEY_NOT_IN_SUBGROUP, C("public key not in subgroup") },
+    { GOST_R_INVALID_PUBLIC_KEY_ENCODING, C("invalid public key encoding") },
     { 0, NULL }
 };
 #undef C

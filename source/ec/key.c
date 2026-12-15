@@ -176,6 +176,7 @@ int GOST_KEY_set_public_key(GOST_KEY *key, const EC_POINT *point)
 
     EC_POINT_free(key->pubkey);
     key->pubkey = EC_POINT_dup(point, key->group);
+    key->pubkey_in_subgroup = 0; /* not known: callers that know set it */
     if (key->pubkey == NULL)
         return OSSL_ERR;
 
@@ -264,6 +265,7 @@ GOST_KEY *GOST_KEY_dupex(const GOST_KEY *key, int selection)
     if (selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) {
         if (GOST_KEY_set_public_key(ret, key->pubkey) != OSSL_OK) 
             goto err;
+        ret->pubkey_in_subgroup = key->pubkey_in_subgroup;
     }
 
     if (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) {
@@ -292,9 +294,11 @@ GOST_KEY *GOST_KEY_dup(const GOST_KEY *key)
     if (ret->group == NULL) 
         goto err;
 
-    if (key->pubkey != NULL && 
-        GOST_KEY_set_public_key(ret, key->pubkey) != OSSL_OK) 
-        goto err;
+    if (key->pubkey != NULL) {
+        if (GOST_KEY_set_public_key(ret, key->pubkey) != OSSL_OK)
+            goto err;
+        ret->pubkey_in_subgroup = key->pubkey_in_subgroup;
+    }
 
     if (key->pkey != NULL && 
         GOST_KEY_set_private_key(ret, key->pkey, 0) != OSSL_OK)
@@ -356,7 +360,9 @@ static int GOST_KEY_public_check(const GOST_KEY *key, BN_CTX *ctx)
         !EC_GROUP_get_curve(key->group, p, NULL, NULL, ctx) ||
         (BN_cmp(x, p) >= 0 || BN_cmp(y, p) >= 0) ||
         !EC_GROUP_get_order(key->group, order, NULL) ||
-        (BN_cmp(order, BN_value_one()) <= 0)) {
+        (BN_cmp(order, BN_value_one()) <= 0) ||
+        (!key->pubkey_in_subgroup &&
+         gost_ec_point_in_subgroup(key->group, key->pubkey, ctx) != OSSL_OK)) {
     
         return OSSL_ERR;
     }
@@ -564,25 +570,37 @@ GOST_KEY *GOST_KEY_new_ephemeral(PROVIDER_CTX *provctx, int type,
  * public point coordinates (X || Y) as little-endian octet strings of
  * the field size. Used by the key encoders/decoders (source/encode/)
  * and by keymgmt import/export.
+ *
+ * Every public key from outside the provider comes in here: a
+ * SubjectPublicKeyInfo (certificates, CMS, peer keys), the encoded public
+ * key parameter (TLS key shares) and the ephemeral keys of key transport.
+ * Only the encoding gost_get_raw_pub_key() writes is accepted: exactly
+ * twice the field size, coordinates below p, a point of the curve in the
+ * subgroup of order q. On failure the key is left as it was.
  */
 int gost_set_raw_pub_key(GOST_KEY *key, const unsigned char *buf, size_t buflen)
 {
     BN_CTX *ctx = NULL;
     BIGNUM *x = NULL, *y = NULL;
-    size_t half = buflen >> 1;
+    const BIGNUM *p;
+    EC_POINT *point = NULL;
+    size_t half;
     int ret = OSSL_ERR;
 
     /* check pointer */
     if (key == NULL || key->pkey != NULL || buf == NULL)
         return OSSL_ERR;
 
-    /* check buffer length */
-    if (buflen % 2 != 0 || half == 0)
+    if (key->group == NULL || (p = EC_GROUP_get0_field(key->group)) == NULL)
         return OSSL_ERR;
 
-    if (key->group == NULL)
+    /* check buffer length: X || Y, each of the field size */
+    half = (size_t)(EC_GROUP_get_degree(key->group) + 7) >> 3;
+    if (half == 0 || buflen != half << 1) {
+        GOST_error(GOST_R_INVALID_PUBLIC_KEY_ENCODING);
         return OSSL_ERR;
-        
+    }
+
     if ((ctx = BN_CTX_new()) == NULL)
         return OSSL_ERR;
 
@@ -593,22 +611,39 @@ int gost_set_raw_pub_key(GOST_KEY *key, const unsigned char *buf, size_t buflen)
         goto end;
     }
     
-    if (!BN_lebin2bn(buf, half, x) ||
-        !BN_lebin2bn(buf + half, half, y)) {
+    if (!BN_lebin2bn(buf, (int)half, x) ||
+        !BN_lebin2bn(buf + half, (int)half, y)) {
         goto end;
     }
-    
+
+    /* one encoding per point: X + p would give the same point */
+    if (BN_cmp(x, p) >= 0 || BN_cmp(y, p) >= 0) {
+        GOST_error(GOST_R_INVALID_PUBLIC_KEY_ENCODING);
+        goto end;
+    }
+
+    if ((point = EC_POINT_new(key->group)) == NULL)
+        goto end;
+
+    /* fails for a point not on the curve */
+    if (!EC_POINT_set_affine_coordinates(key->group, point, x, y, ctx)) {
+        GOST_error(GOST_R_INVALID_PUBLIC_KEY_ENCODING);
+        goto end;
+    }
+
+    if (gost_ec_point_in_subgroup(key->group, point, ctx) != OSSL_OK) {
+        GOST_error(GOST_R_PUBLIC_KEY_NOT_IN_SUBGROUP);
+        goto end;
+    }
+
     EC_POINT_free(key->pubkey);
-    key->pubkey = EC_POINT_new(key->group);
-    if (key->pubkey == NULL)
-        goto end;
-
-    if (!EC_POINT_set_affine_coordinates(key->group, key->pubkey, x, y, ctx))
-        goto end;
-
+    key->pubkey = point;
+    key->pubkey_in_subgroup = 1;
+    point = NULL;
     ret = OSSL_OK;
 
 end:
+    EC_POINT_free(point);
     BN_CTX_end(ctx);
     BN_CTX_free(ctx);
     return ret;
