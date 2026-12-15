@@ -1,0 +1,25 @@
+name: Clang format
+
+on:
+    push:
+    pull_request:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    clang-format:
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v5
+
+            - name: Install clang-format
+              run: |
+                sudo apt-get update
+                sudo apt-get install -y clang-format-18
+
+            - name: Check C formatting
+              run: |
+                clang-format-18 --dry-run --Werror --ferror-limit=1 --style=file:.clang-format \
+                  source/asn1.c source/errors.c source/provider.c source/tls.c
