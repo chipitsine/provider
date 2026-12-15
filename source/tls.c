@@ -47,13 +47,13 @@ static const TLS_GROUP_CONSTANTS group_list[] = {
         OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_GROUP_SECURITY_BITS, \
                         (unsigned int *)&group_list[idx].secbits), \
         OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MIN_TLS, \
-                       (unsigned int *)&group_list[idx].mintls), \
+                       (int *)&group_list[idx].mintls), \
         OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MAX_TLS, \
-                       (unsigned int *)&group_list[idx].maxtls), \
+                       (int *)&group_list[idx].maxtls), \
         OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MIN_DTLS, \
-                       (unsigned int *)&group_list[idx].mindtls), \
+                       (int *)&group_list[idx].mindtls), \
         OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MAX_DTLS, \
-                       (unsigned int *)&group_list[idx].maxdtls), \
+                       (int *)&group_list[idx].maxdtls), \
         OSSL_PARAM_END \
     }
 

@@ -253,7 +253,7 @@ static int gost_provider_check_core(const OSSL_CORE_HANDLE *handle)
 
 static int gost_provider_init_params(PROVIDER_CTX *ctx, const OSSL_CORE_HANDLE *handle)
 {
-    char *list[] = { NULL, NULL, NULL, NULL };
+    char *list[GOST_PARAM_MAX] = { NULL };
     OSSL_PARAM params[] = {
         OSSL_PARAM_utf8_ptr("crypt_params", &list[GOST_PARAM_CRYPT_PARAMS], 0),
         OSSL_PARAM_utf8_ptr("pbe_hmac", &list[GOST_PARAM_PBE_PARAMS], 0),
@@ -286,14 +286,19 @@ const char *provider_get_param(PROVIDER_CTX *ctx, int control)
    /* Переменные окружения для получения настроек.
       ВНИМАНИЕ: последовательность и количество сверять со значениями GOST_PARAM_* в <gost/provider.h>!
     */
-    static const char *gost_envnames[] =
-        { "CRYPT_PARAMS", "GOST_PBE_HMAC", "GOST_PK_FORMAT", NULL };
-    const char *env;
+    static const char *const gost_envnames[GOST_PARAM_MAX] = {
+        [GOST_PARAM_CRYPT_PARAMS] = "CRYPT_PARAMS",
+        [GOST_PARAM_PBE_PARAMS] = "GOST_PBE_HMAC",
+        [GOST_PARAM_PK_FORMAT] = "GOST_PK_FORMAT",
+    };
+    const char *env = NULL;
 
-    if (ctx == NULL || control < 0 || control > GOST_PARAM_MAX) {
+    if (ctx == NULL || control < 0 || control >= GOST_PARAM_MAX) {
         return NULL;
     }
-    env = getenv(gost_envnames[control]);
+    if (gost_envnames[control] != NULL) {
+        env = getenv(gost_envnames[control]);
+    }
     if (env != NULL && *env != '\0') {
         return env;
     }

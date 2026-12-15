@@ -44,7 +44,7 @@
 
 /* First and last GOST_R_* codes, see <gost/errors.h> */
 #define GOST_R_FIRST GOST_R_BAD_KEY_PARAMETERS_FORMAT
-#define GOST_R_LAST  GOST_R_OPENSSL_VERSION_MISMATCH
+#define GOST_R_LAST  GOST_R_NO_PARAMSET
 
 static int check(const char *what, int ok)
 {

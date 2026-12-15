@@ -74,7 +74,7 @@ typedef struct gost_provider_ctx_st {
      * (GOST_GROUPS, <gost/ec.h>)
      */
     struct gost_groups_st *groups;
-    char *params[GOST_PARAM_MAX + 1]; /* параметры провайдера */
+    char *params[GOST_PARAM_MAX]; /* параметры провайдера */
 } PROVIDER_CTX;
 
 const char *provider_get_param(PROVIDER_CTX *ctx, int control);
