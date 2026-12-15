@@ -26,6 +26,11 @@
  * checked against a fixed vector (no such vector was available in
  * the upstream test either) -- they still exercise that repeated
  * meshing does not crash or degenerate (e.g. K3 != K2, K4 != K3).
+ *
+ * The pool of key masks (test_mask_pool()): kboxinit() empties a pool
+ * left over on the stack, masks are taken one by one and wiped from the
+ * pool, several refills of the pool do not change the key schedule, and
+ * a copied context does not share unused masks with the original.
  */
 
 #include <string.h>
@@ -43,6 +48,98 @@ static void hexdump(FILE *f, const char *title, const unsigned char *s, int l)
         fprintf(f, " %02x", s[n]);
     }
     fprintf(f, "\n");
+}
+
+static int mask_is_zero(const uint32_t *m)
+{
+    uint32_t acc = 0;
+    int i;
+
+    for (i = 0; i < 8; i++)
+        acc |= m[i];
+    return acc == 0;
+}
+
+static int test_mask_pool(const unsigned char *key)
+{
+    gost_ctx a, b;
+    unsigned char buf[32];
+    uint32_t prev[8];
+    unsigned int i;
+    int ret = 0;
+
+    /* a context on the stack: kboxinit() must not trust its pool */
+    memset(&a, 0xA5, sizeof(a));
+    a.pool.left = 3;
+    kboxinit(&a, &Gost28147_TC26ParamSetZ);
+    if (a.pool.left != 0) {
+        fprintf(stderr, "mask pool: kboxinit() left %u masks\n", a.pool.left);
+        ret = 1;
+    }
+
+    /* three refills: every key set takes a fresh mask, the key is kept */
+    memset(prev, 0, sizeof(prev));
+    for (i = 0; i < 3 * GOST_MASK_POOL + 1; i++) {
+        magma_key(&a, key);
+        magma_get_key(&a, buf);
+        if (memcmp(buf, key, 32) != 0) {
+            fprintf(stderr, "mask pool: key %u not restored\n", i);
+            ret = 1;
+        }
+        if (mask_is_zero(a.mask) || memcmp(prev, a.mask, sizeof(prev)) == 0) {
+            fprintf(stderr, "mask pool: mask %u is not new\n", i);
+            ret = 1;
+        }
+        if (a.pool.left >= GOST_MASK_POOL
+            || !mask_is_zero(a.pool.masks + 8 * a.pool.left)) {
+            fprintf(stderr, "mask pool: used mask %u kept in the pool\n", i);
+            ret = 1;
+        }
+        memcpy(prev, a.mask, sizeof(prev));
+    }
+
+    /* ACPKM meshing through several refills gives the same keys */
+    memset(&b, 0, sizeof(b));
+    kboxinit(&b, &Gost28147_TC26ParamSetZ);
+    magma_key(&b, key);
+    for (i = 0; i < 2 * GOST_MASK_POOL + 3; i++) {
+        unsigned char kb[32];
+
+        acpkm_magma_key_meshing(&a);
+        acpkm_magma_key_meshing(&b);
+        magma_get_key(&a, buf);
+        magma_get_key(&b, kb);
+        if (memcmp(buf, kb, 32) != 0) {
+            fprintf(stderr, "mask pool: meshing %u depends on the masks\n", i);
+            ret = 1;
+        }
+    }
+
+    /* a copy (dupctx) does not take the masks of the original */
+    if (a.pool.left == 0)
+        magma_key(&a, key);
+    b = a;
+    gost_ctx_forget_masks(&b);
+    if (b.pool.left != 0) {
+        fprintf(stderr, "mask pool: copy kept %u masks\n", b.pool.left);
+        ret = 1;
+    }
+    magma_key(&a, key);
+    magma_key(&b, key);
+    if (memcmp(a.mask, b.mask, sizeof(a.mask)) == 0) {
+        fprintf(stderr, "mask pool: copy took the mask of the original\n");
+        ret = 1;
+    }
+
+    gost_destroy(&a);
+    gost_destroy(&b);
+    if (a.pool.left != 0 || !mask_is_zero(a.pool.masks)) {
+        fprintf(stderr, "mask pool: gost_destroy() left masks\n");
+        ret = 1;
+    }
+    if (ret == 0)
+        printf("Mask pool: OK\n");
+    return ret;
 }
 
 int main(void)
@@ -99,6 +196,8 @@ int main(void)
         fprintf(stderr, "Magma meshing failed (K4 did not change from K3)\n");
         ret = 1;
     }
+
+    ret |= test_mask_pool(initial_key);
 
     if (ret == 0)
         printf("All tests passed!\n");

@@ -146,6 +146,7 @@ static void *gost_keywrap_dupctx(void *vctx)
         return NULL;
 
     *dup = *ctx;
+    gost_ctx_forget_masks(&dup->cctx);
     return dup;
 }
 

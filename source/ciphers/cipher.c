@@ -252,6 +252,7 @@ static void *gost_cipher_dupctx(void *vctx)
         return NULL;
 
     *dup = *ctx;
+    gost_ctx_forget_masks(&dup->cctx);
     return dup;
 }
 

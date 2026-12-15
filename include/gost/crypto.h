@@ -35,12 +35,26 @@
 /* Substitution block (S-box set); its layout is private to gost89.c */
 typedef struct gost_subst_block_st GOST_SBOX;
 
+/* Number of key masks requested from RAND at once */
+#define GOST_MASK_POOL 8
+
 /* Cipher context: key and S-box tables expanded by gost_init() */
 typedef struct {
     uint32_t key[8];
     uint32_t mask[8];
     /* Constant s-boxes -- set up in gost_init(). */
     uint32_t k87[256], k65[256], k43[256], k21[256];
+    /*
+     * Unused key masks, filled from RAND in batches. Key meshing (every
+     * 1 KB in CNT and CFB modes, every section in CTR-ACPKM) takes a new
+     * mask; one RAND call per mask would cost about as much as encrypting
+     * the section itself. Emptied by gost_init(), gost_destroy() and
+     * gost_ctx_forget_masks().
+     */
+    struct {
+        uint32_t masks[8 * GOST_MASK_POOL];
+        unsigned int left; /* masks[0 .. 8 * left) are unused */
+    } pool;
 } gost_ctx;
 
 /* Typedef for unsigned 32-bit integer */
@@ -73,6 +87,8 @@ void gost_key_nomask(gost_ctx *c, const byte *k);
 void magma_key(gost_ctx *c, const byte *k);
 /* Clean up context */
 void gost_destroy(gost_ctx *c);
+/* Drop the unused key masks of c, a copy of another context */
+void gost_ctx_forget_masks(gost_ctx *c);
 
 /*
  * Note: encrypt and decrypt expect full blocks--padding blocks is caller's

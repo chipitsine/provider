@@ -341,8 +341,9 @@ static void *gost_mac_dupctx(void *mctx)
     ret = OPENSSL_malloc(sizeof(*ret));
     if (ret == NULL)
         return NULL;
-        
+
     *ret = *ctx;
+    gost_ctx_forget_masks(&ret->cctx);
     return ret;
 }
 

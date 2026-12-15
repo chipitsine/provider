@@ -348,6 +348,9 @@ static void *gost_mgm_dupctx(void *vctx)
     if (dst == NULL)
         return NULL;
     *dst = *ctx;
+    /* ks is a union: only magma-mgm has a gost_ctx in it */
+    if (dst->block_len == 8)
+        gost_ctx_forget_masks(&dst->ks.magma);
     return dst;
 }
 

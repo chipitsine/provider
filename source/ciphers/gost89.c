@@ -298,6 +298,12 @@ void kboxinit(gost_ctx * c, const GOST_SBOX * b)
         c->k43[i] = ROL11((word32) (b->k4[i >> 4] << 4 | b->k3[i & 15]) << 8);
         c->k21[i] = ROL11((word32) (b->k2[i >> 4] << 4 | b->k1[i & 15]));
     }
+    /*
+     * Empty the pool of key masks: contexts on the stack are not zeroed,
+     * their pool must not be taken for random (gost-engine commit 62feaab).
+     * The current mask is kept: a key may be set before the S-boxes.
+     */
+    c->pool.left = 0;
 }
 
 /*
@@ -629,10 +635,33 @@ static void gost_key_impl(gost_ctx * c, const byte * k)
     }
 }
 
+/*
+ * Take a new random key mask from the pool, refilled from RAND when empty
+ * (gost-engine commit 726381e): a RAND call costs about the same for one
+ * mask as for the whole pool. A used mask is not kept in the pool. If RAND
+ * fails, the previous mask stays, as it did before the pool.
+ */
+static void gost_new_mask(gost_ctx *c)
+{
+    unsigned char *masks = (unsigned char *)c->pool.masks;
+
+    if (c->pool.left == 0 || c->pool.left > GOST_MASK_POOL) {
+        if (RAND_priv_bytes(masks, sizeof(c->pool.masks)) <= 0) {
+            OPENSSL_cleanse(c->pool.masks, sizeof(c->pool.masks));
+            c->pool.left = 0;
+            return;
+        }
+        c->pool.left = GOST_MASK_POOL;
+    }
+    c->pool.left--;
+    memcpy(c->mask, c->pool.masks + 8 * c->pool.left, sizeof(c->mask));
+    OPENSSL_cleanse(c->pool.masks + 8 * c->pool.left, sizeof(c->mask));
+}
+
 /* Set 256 bit gost89 key into context */
 void gost_key(gost_ctx * c, const byte * k)
 {
-    RAND_priv_bytes((unsigned char *)c->mask, sizeof(c->mask));
+    gost_new_mask(c);
     gost_key_impl(c, k);
 }
 
@@ -647,7 +676,7 @@ void gost_key_nomask(gost_ctx * c, const byte * k)
 void magma_key(gost_ctx * c, const byte * k)
 {
     int i, j;
-    RAND_priv_bytes((unsigned char *)c->mask, sizeof(c->mask));
+    gost_new_mask(c);
     for (i = 0, j = 0; i < 8; ++i, j += 4) {
         c->key[i] =
             (k[j + 3] | (k[j + 2] << 8) | (k[j + 1] << 16) | ((word32) k[j] <<
@@ -672,6 +701,13 @@ void gost_destroy(gost_ctx * c)
 {
     OPENSSL_cleanse(c->key, sizeof(c->key));
     OPENSSL_cleanse(c->mask, sizeof(c->mask));
+    gost_ctx_forget_masks(c);
+}
+
+void gost_ctx_forget_masks(gost_ctx *c)
+{
+    OPENSSL_cleanse(c->pool.masks, sizeof(c->pool.masks));
+    c->pool.left = 0;
 }
 
 /*
