@@ -15,6 +15,13 @@
  * (the reason codes are consecutive, 100..last), and across the
  * provider's lifecycle: two instances in two library contexts,
  * one of them unloaded while the other keeps reporting errors.
+ *
+ * "test_errors unload" (errors-unload, run with tests/no-provider.cnf):
+ * the provider is not in the default context, so the module itself is
+ * unloaded each time its only library context is freed. It is loaded and
+ * unloaded several times; every load must report errors with its strings
+ * again, and under ASan LeakSanitizer checks that the module leaves
+ * nothing behind (source/errors.c used to leak its instance lock).
  */
 
 #include <openssl/core_names.h>
@@ -190,12 +197,44 @@ static int test_lifecycle(void)
     return ret;
 }
 
-int main(void)
+#define UNLOAD_CYCLES 3
+
+static int test_unload(void)
+{
+    OSSL_LIB_CTX *libctx;
+    OSSL_PROVIDER *prov;
+    char label[64];
+    int i, ret = 0;
+
+    printf(cBLUE "Module loaded and unloaded %d times" cNORM "\n",
+           UNLOAD_CYCLES);
+    if (OSSL_PROVIDER_available(NULL, "gost")) {
+        printf("  the provider is in the default context: run with "
+               "tests/no-provider.cnf\n");
+        return 1;
+    }
+    for (i = 1; i <= UNLOAD_CYCLES; i++) {
+        T(libctx = OSSL_LIB_CTX_new());
+        T(prov = OSSL_PROVIDER_load(libctx, "gost"));
+        snprintf(label, sizeof(label), "load %d", i);
+        ret |= check_mac_error(label, libctx);
+        T(OSSL_PROVIDER_unload(prov));
+        OSSL_LIB_CTX_free(libctx);
+    }
+    ERR_clear_error();
+    return ret;
+}
+
+int main(int argc, char **argv)
 {
     int ret = 0;
 
-    ret |= test_reporting();
-    ret |= test_lifecycle();
+    if (argc > 1 && strcmp(argv[1], "unload") == 0) {
+        ret |= test_unload();
+    } else {
+        ret |= test_reporting();
+        ret |= test_lifecycle();
+    }
 
     if (ret)
         printf(cDRED "= Some tests FAILED!" cNORM "\n");

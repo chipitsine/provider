@@ -18,6 +18,16 @@
 #include <gost/provider.h>
 #include <gost/tls.h>
 
+#ifndef GOST_PROVIDER_VERSION_STR
+#error "GOST_PROVIDER_VERSION_STR is not defined (set by CMakeLists.txt)"
+#endif
+#ifndef OPENSSL_GOST_PATCH
+#error "OpenSSL is not patched for gost-provider (see patches/README.md)"
+#endif
+/* "buildinfo": the OpenSSL the provider was compiled against */
+#define GOST_PROVIDER_BUILDINFO \
+    "OpenSSL " OPENSSL_FULL_VERSION_STR " with the gost-provider patch"
+
 extern const OSSL_ALGORITHM GOST_prov_decoder[];
 extern const OSSL_ALGORITHM GOST_prov_encoder[];
 extern const OSSL_ALGORITHM GOST_prov_digests[];
@@ -31,16 +41,6 @@ extern const OSSL_ALGORITHM GOST_prov_asym_cipher[];
 extern const OSSL_ALGORITHM GOST_prov_kem[];
 
 const char PROPERTY_DEFINITION[] = "provider=" PROVIDER_NAME;
-
-#ifndef GOST_PROVIDER_VERSION_STR
-#error "GOST_PROVIDER_VERSION_STR is not defined (set by CMakeLists.txt)"
-#endif
-#ifndef OPENSSL_GOST_PATCH
-#error "OpenSSL is not patched for gost-provider (see patches/README.md)"
-#endif
-/* "buildinfo": the OpenSSL the provider was compiled against */
-#define GOST_PROVIDER_BUILDINFO \
-    "OpenSSL " OPENSSL_FULL_VERSION_STR " with the gost-provider patch"
 
 /* Core function to get parameters */
 static OSSL_FUNC_core_get_params_fn *c_get_params = NULL;
@@ -375,3 +375,42 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
 
     return OSSL_OK;
 }
+
+/*
+ * ====================================================================
+ * Module destructor: frees what source/errors.c allocates once per
+ * module load (the lock of its instance list), so that unloading the
+ * module leaks nothing. Done as libcrypto and the FIPS provider do it
+ * (crypto/dllmain.c, providers/fips/self_test.c): DllMain on Windows, a
+ * destructor with GCC/Clang. With other compilers nothing is freed: the
+ * lock then leaks once per module unload, as before.
+ *
+ * TODO: refactor the error reporting so that it needs no global state:
+ * pass the provider context to every GOST_error() call and take the core
+ * handle from it (as pkcs11-provider does). The instance list, its lock
+ * and this destructor then go away. See the comment in source/errors.c.
+ * ====================================================================
+ */
+#if defined(_WIN32)
+#include <windows.h>
+
+BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved);
+BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
+{
+    (void)hinstDLL;
+    /*
+     * Only on FreeLibrary() (lpvReserved == NULL): at process termination
+     * other DLLs, libcrypto among them, may already be gone, and the OS
+     * reclaims the memory anyway
+     */
+    if (fdwReason == DLL_PROCESS_DETACH && lpvReserved == NULL)
+        GOST_err_cleanup();
+    return TRUE;
+}
+#elif defined(__GNUC__)
+static void gost_module_destructor(void) __attribute__((destructor));
+static void gost_module_destructor(void)
+{
+    GOST_err_cleanup();
+}
+#endif

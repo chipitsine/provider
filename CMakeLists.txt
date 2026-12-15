@@ -481,6 +481,12 @@ target_link_libraries(test_errors OpenSSL::Crypto)
 add_test(NAME errors-with-provider COMMAND test_errors)
 set_tests_properties(errors-with-provider
   PROPERTIES ENVIRONMENT "${TEST_ENVIRONMENT_PROVIDER}")
+# The module unloaded and loaded again (no provider in the default
+# context); under ASan, LeakSanitizer checks the unload.
+add_test(NAME errors-unload COMMAND test_errors unload)
+set_tests_properties(errors-unload
+  PROPERTIES ENVIRONMENT
+  "${TEST_ENVIRONMENT_COMMON};OPENSSL_CONF=${CMAKE_CURRENT_SOURCE_DIR}/tests/no-provider.cnf")
 
 add_executable(test_context tests/test_context.c)
 target_link_libraries(test_context OpenSSL::Crypto)

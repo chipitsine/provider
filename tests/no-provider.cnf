@@ -1,0 +1,7 @@
+# OpenSSL config for tests that load the GOST provider themselves into
+# their own library contexts (errors-unload): nothing is activated in the
+# default context, so the module is unloaded when the test frees the last
+# context that uses it. The default provider is loaded implicitly.
+openssl_conf = openssl_def
+
+[openssl_def]

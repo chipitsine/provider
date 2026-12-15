@@ -75,9 +75,14 @@ const OSSL_ITEM *GOST_get_strings(void *provctx)
  * never used after the core has freed it; the lock keeps teardown from
  * racing with a thread that is reporting an error.
  *
- * Deferred: the canonical form, as in pkcs11-provider, passes
- * the provider context to every error call and takes the handle from it,
- * so this list and its lock go away.
+ * The lock lives as long as the module: it is created once per load and
+ * freed by GOST_err_cleanup(), which the module destructor calls
+ * (source/provider.c), so that it does not leak when the core unloads the
+ * module after the last library context using it is freed.
+ *
+ * TODO: refactor to the canonical form, as in pkcs11-provider: pass the
+ * provider context to every error call and take the handle from it, so
+ * that this list, its lock and the module destructor go away.
  */
 #define GOST_ERR_MAX_INSTANCES 16
 
@@ -145,6 +150,30 @@ void GOST_err_detach(const OSSL_CORE_HANDLE *handle)
             instances[i] = NULL;
     }
     CRYPTO_THREAD_unlock(instances_lock);
+}
+
+/*
+ * When the module is unloaded, the core has torn every instance down, and
+ * the lock is freed. At process exit instances may still be live (libcrypto
+ * tears them down in its own destructor, which runs after this module's)
+ * and other threads may still report errors: the lock is then left for the
+ * OS to reclaim, and stays reachable through instances_lock.
+ */
+void GOST_err_cleanup(void)
+{
+    int i, live = 0;
+
+    if (!instances_lock_ok || !CRYPTO_THREAD_write_lock(instances_lock))
+        return;
+    for (i = 0; i < GOST_ERR_MAX_INSTANCES && !live; i++)
+        live = instances[i] != NULL;
+    if (!live)
+        instances_lock_ok = 0;
+    CRYPTO_THREAD_unlock(instances_lock);
+    if (live)
+        return;
+    CRYPTO_THREAD_lock_free(instances_lock);
+    instances_lock = NULL;
 }
 
 /* core_vset_error() takes a va_list; there is no format here */

@@ -115,5 +115,6 @@ const OSSL_ITEM *GOST_get_strings(void *provctx);
  */
 int GOST_err_attach(const OSSL_CORE_HANDLE *handle, const OSSL_DISPATCH *in);
 void GOST_err_detach(const OSSL_CORE_HANDLE *handle);
+void GOST_err_cleanup(void);
 
 #endif /* GOST_ERRORS_H */
