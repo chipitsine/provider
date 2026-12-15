@@ -11,10 +11,10 @@
 /*
  * Implementation of CryptoPro key wrap algorithm, as defined in
  * RFC 4357 p 6.3 and 6.4.
- * Doesn't need OpenSSL.
  */
 
 #include <string.h>
+#include <openssl/crypto.h>
 #include <gost/cryptopro.h>
 #include <gost/crypto.h>
 
@@ -59,6 +59,7 @@ void keyDiversifyCryptoPro(gost_ctx *ctx, const unsigned char *inputKey,
         S[7] = (unsigned char)((s2 >> 24) & 0xff);
         gost_key(ctx, outputKey);
         gost_enc_cfb(ctx, S, outputKey, outputKey, 4);
+        OPENSSL_cleanse(S, sizeof(S));
     }
 }
 
@@ -77,11 +78,14 @@ int keyWrapCryptoPro(gost_ctx *ctx, const unsigned char *keyExchangeKey,
                      unsigned char *wrappedKey)
 {
     unsigned char kek_ukm[32];
+
     keyDiversifyCryptoPro(ctx, keyExchangeKey, ukm, kek_ukm);
     gost_key(ctx, kek_ukm);
     memcpy(wrappedKey, ukm, 8);
     gost_enc(ctx, sessionKey, wrappedKey + 8, 4);
     gost_mac_iv(ctx, 32, ukm, sessionKey, 32, wrappedKey + 40);
+
+    OPENSSL_cleanse(kek_ukm, sizeof(kek_ukm));
     return 1;
 }
 
@@ -94,6 +98,7 @@ int keyWrapCryptoPro(gost_ctx *ctx, const unsigned char *keyExchangeKey,
  *
  * sessionKEy - 32byte buffer to store sessionKey in
  * Returns 1 if key is decrypted successfully, and 0 if MAC doesn't match
+ * (sessionKey is then wiped)
  */
 
 int keyUnwrapCryptoPro(gost_ctx *ctx, const unsigned char *keyExchangeKey,
@@ -101,13 +106,17 @@ int keyUnwrapCryptoPro(gost_ctx *ctx, const unsigned char *keyExchangeKey,
                        unsigned char *sessionKey)
 {
     unsigned char kek_ukm[32], cek_mac[4];
+
     keyDiversifyCryptoPro(ctx, keyExchangeKey, wrappedKey
                           /* First 8 bytes of wrapped Key is ukm */
                           , kek_ukm);
     gost_key(ctx, kek_ukm);
+    OPENSSL_cleanse(kek_ukm, sizeof(kek_ukm));
+
     gost_dec(ctx, wrappedKey + 8, sessionKey, 4);
     gost_mac_iv(ctx, 32, wrappedKey, sessionKey, 32, cek_mac);
-    if (memcmp(cek_mac, wrappedKey + 40, 4)) {
+    if (CRYPTO_memcmp(cek_mac, wrappedKey + 40, 4) != 0) {
+        OPENSSL_cleanse(sessionKey, 32);
         return 0;
     }
     return 1;

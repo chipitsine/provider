@@ -64,6 +64,7 @@ int keyWrapCryptoPro(gost_ctx *ctx,
  *
  * sessionKey - 32-byte buffer to store sessionKey in
  * Returns 1 if key is decrypted successfully, and 0 if MAC doesn't match
+ * (sessionKey is then wiped)
  */
 int keyUnwrapCryptoPro(gost_ctx *ctx,
     const unsigned char *keyExchangeKey,

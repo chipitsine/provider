@@ -626,6 +626,9 @@ static int gost_asym_encrypt_2001(GOST_ASYM_CIPHER_CTX *ctx,
     ret = OSSL_OK;
 
 err:
+    /* cctx holds the masked KEK and its masks; cleansing is harmless on the
+     * paths that never reached gost_init() */
+    gost_destroy(&cctx);
     OPENSSL_cleanse(shared, sizeof(shared));
     GOST_KEY_TRANSPORT_free(gkt);
     GOST_KEY_free(eph);
@@ -708,6 +711,7 @@ static int gost_asym_decrypt_2001(GOST_ASYM_CIPHER_CTX *ctx,
     ret = OSSL_OK;
 
 err:
+    gost_destroy(&cctx);    /* see gost_asym_encrypt_2001() */
     OPENSSL_cleanse(shared, sizeof(shared));
     EVP_PKEY_free(eph_evp);
     GOST_KEY_free(eph);

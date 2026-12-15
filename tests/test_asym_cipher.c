@@ -130,11 +130,26 @@ static int test_asym_cipher_roundtrip(const char *algname,
     T(tampered);
     tampered[10] ^= 0xff;
     size_t tamperedlen = ptlen;
+    size_t i;
+    memset(pt, 0xA5, ptlen);
     err = EVP_PKEY_decrypt(dctx, pt, &tamperedlen, tampered, ctlen);
     err = (err != 1);
     printf("\tTampered ciphertext rejected:\t");
     print_test_result(err);
     ret |= !err;
+    /*
+     * A rejected key leaves nothing decrypted behind: the output is either
+     * untouched (2018: unwrapped into an internal buffer) or wiped (2001:
+     * keyUnwrapCryptoPro() decrypts in place before checking the MAC)
+     */
+    int untouched = 1, wiped = 1;
+    for (i = 0; i < ptlen; i++) {
+        untouched &= pt[i] == 0xA5;
+        wiped &= pt[i] == 0;
+    }
+    printf("\tNo decrypted data left:\t");
+    print_test_result(untouched || wiped);
+    ret |= !(untouched || wiped);
     OPENSSL_free(tampered);
 
     EVP_PKEY_CTX_free(dctx);

@@ -175,6 +175,10 @@ static int hash94_reset(void *algctx, size_t md_size)
     memset(&(ctx->S), 0, 32);
     ctx->len = 0;
     ctx->left = 0;
+#ifdef OPENSSL_BUILD
+    OPENSSL_cleanse(ctx->remainder, sizeof(ctx->remainder));
+    gost_destroy(&ctx->cipher_ctx);
+#endif
     return 1;
 }
 
