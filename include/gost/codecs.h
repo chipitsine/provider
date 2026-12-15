@@ -12,10 +12,10 @@
  */
 
 #ifndef GOST_CODECS_H
-# define GOST_CODECS_H
+#define GOST_CODECS_H
 
-# include <openssl/x509.h>
-# include <gost/ec.h>
+#include <openssl/x509.h>
+#include <gost/ec.h>
 
 /* Encode the public key into an X509_PUBKEY (SubjectPublicKeyInfo) --
  * used by asymciphers/a_cipher.c and kem/kem.c for the ephemeral key. */

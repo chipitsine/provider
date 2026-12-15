@@ -5,13 +5,13 @@
  */
 
 #ifndef GOST_HASH_H
-# define GOST_HASH_H
+#define GOST_HASH_H
 
-# include <stddef.h>
+#include <stddef.h>
 
-# if defined(__cplusplus)
+#if defined(__cplusplus)
 extern "C" {
-# endif
+#endif
 
 typedef struct gost_hash_ctx_st GOST_HASH_CTX;
 
@@ -28,13 +28,13 @@ int GOST_HASH_CTX_init_test(GOST_HASH_CTX *ctx);
 int GOST_HASH_CTX_init12(GOST_HASH_CTX *ctx, unsigned int digest_size);
 
 int GOST_HASH_CTX_update(GOST_HASH_CTX *ctx, const unsigned char *data,
-                         size_t len);
+    size_t len);
 int GOST_HASH_CTX_final(GOST_HASH_CTX *ctx, unsigned char *out,
-                        size_t *outlen, size_t outsize);
+    size_t *outlen, size_t outsize);
 int GOST_HASH_CTX_reset(GOST_HASH_CTX *ctx);
 
-# if defined(__cplusplus)
+#if defined(__cplusplus)
 }
-# endif
+#endif
 
 #endif

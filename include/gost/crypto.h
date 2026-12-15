@@ -23,10 +23,10 @@
  */
 
 #ifndef GOST_CRYPTO_H
-# define GOST_CRYPTO_H
+#define GOST_CRYPTO_H
 
-# include <stddef.h>
-# include <stdint.h>
+#include <stddef.h>
+#include <stdint.h>
 
 /**********************************************************************
  *    source/ciphers/gost89.c: GOST 28147-89 / Magma block cipher     *
@@ -44,11 +44,11 @@ typedef struct {
 } gost_ctx;
 
 /* Typedef for unsigned 32-bit integer */
-# if __LONG_MAX__ > 2147483647L
+#if __LONG_MAX__ > 2147483647L
 typedef unsigned int u4;
-# else
+#else
 typedef unsigned long u4;
-# endif
+#endif
 /* Typedef for unsigned 8-bit integer */
 typedef unsigned char byte;
 typedef unsigned int word32;
@@ -80,12 +80,12 @@ void gost_destroy(gost_ctx *c);
  * Other modes may be added easily enough.
  */
 /* Encrypt several full blocks in ECB mode */
-void gost_enc(gost_ctx * c, const byte * clear, byte * cipher, int blocks);
+void gost_enc(gost_ctx *c, const byte *clear, byte *cipher, int blocks);
 /* Decrypt several full blocks in ECB mode */
 void gost_dec(gost_ctx *c, const byte *cipher, byte *clear, int blocks);
 /* Encrypts several full blocks in CFB mode using 8byte IV */
 void gost_enc_cfb(gost_ctx *ctx, const byte *iv, const byte *clear,
-                  byte *cipher, int blocks);
+    byte *cipher, int blocks);
 
 /* Encrypt one  block */
 void gostcrypt(gost_ctx *c, const byte *in, byte *out);
@@ -97,18 +97,18 @@ void magmacrypt(gost_ctx *c, const byte *in, byte *out);
 void magmadecrypt(gost_ctx *c, const byte *in, byte *out);
 /* GOST R 34.11-94 encryption transformation: out = E_key(in), one block */
 void gost_encrypt_block(const gost_ctx *c, const unsigned char *key,
-                        const unsigned char *in, unsigned char *out);
+    const unsigned char *in, unsigned char *out);
 
 /* Compute MAC of given length in bits from data */
 int gost_mac(gost_ctx *ctx, int mac_len, const unsigned char *data,
-             unsigned int data_len, unsigned char *mac);
+    unsigned int data_len, unsigned char *mac);
 /*
  * Compute MAC of given length in bits from data, using non-zero 8-byte IV
  * (non-standard, for use in CryptoPro key transport only
  */
 int gost_mac_iv(gost_ctx *ctx, int mac_len, const unsigned char *iv,
-                const unsigned char *data, unsigned int data_len,
-                unsigned char *mac);
+    const unsigned char *data, unsigned int data_len,
+    unsigned char *mac);
 /* Perform one step of MAC calculation like gostcrypt */
 void mac_block(gost_ctx *c, byte *buffer, const byte *block);
 /* Extracts MAC value from mac state buffer */
@@ -141,7 +141,7 @@ struct gost_cipher_info {
 struct gost_provider_ctx_st;
 const struct gost_cipher_info *get_encryption_params_by_nid(int nid);
 const struct gost_cipher_info *get_encryption_params(struct gost_provider_ctx_st *,
-                                                     int);
+    int);
 
 /**********************************************************************
  *    Sizes                                                           *
@@ -163,13 +163,13 @@ const struct gost_cipher_info *get_encryption_params(struct gost_provider_ctx_st
 typedef struct gost_cipher_st GOST_cipher;
 
 struct gost_cipher_st {
-    int nid;            /* cipher nid */
-    int param;          /* paramset nid */
-    unsigned int mode;  /* cipher mode */
-    size_t keylen;      /* key length */
-    size_t ivlen;       /* IV length */
-    size_t blocksize;   /* block size */
-    int padding;        /* padding */
+    int nid; /* cipher nid */
+    int param; /* paramset nid */
+    unsigned int mode; /* cipher mode */
+    size_t keylen; /* key length */
+    size_t ivlen; /* IV length */
+    size_t blocksize; /* block size */
+    int padding; /* padding */
 };
 
 #define CIPHER_CTX_WITH_IV(ctx) ((ctx)->alg->ivlen > 0)
@@ -177,8 +177,8 @@ struct gost_cipher_st {
 #define EVP_NO_PADDING 0
 
 int gost_pad_block(unsigned char *block, size_t blocksize,
-                   int type, size_t datalen);
+    int type, size_t datalen);
 int gost_unpad_block(unsigned char *block, size_t blocksize,
-                     int type, size_t *datalen);
+    int type, size_t *datalen);
 
 #endif /* GOST_CRYPTO_H */

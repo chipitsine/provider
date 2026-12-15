@@ -16,10 +16,10 @@
  */
 
 #ifndef GOST_ASN1_H
-# define GOST_ASN1_H
+#define GOST_ASN1_H
 
-# include <openssl/asn1.h>
-# include <openssl/x509.h>
+#include <openssl/asn1.h>
+#include <openssl/x509.h>
 
 typedef struct {
     ASN1_OCTET_STRING *encrypted_key;
@@ -43,7 +43,7 @@ typedef struct {
 
 DECLARE_ASN1_FUNCTIONS(GOST_KEY_TRANSPORT)
 
-typedef struct {                /* FIXME incomplete */
+typedef struct { /* FIXME incomplete */
     GOST_KEY_TRANSPORT *gkt;
 } GOST_CLIENT_KEY_EXCHANGE_PARAMS;
 
@@ -61,7 +61,7 @@ typedef struct {                /* FIXME incomplete */
    }*/
 typedef struct PSKeyTransport_st {
     ASN1_OCTET_STRING *psexp;
-    X509_PUBKEY       *ephem_key;
+    X509_PUBKEY *ephem_key;
     ASN1_OCTET_STRING *ukm; /* optional: carries the sender's UKM/KEG seed
                              * for CMS use (draft-smyshlyaev-tls12-gost-suites
                              * defines PSKeyTransport without it, since TLS
@@ -88,7 +88,7 @@ DECLARE_ASN1_FUNCTIONS(PSKeyTransport_gost)
  */
 typedef struct {
     ASN1_OBJECT *encryption_param_set;
-    ASN1_OCTET_STRING *ukm;     /* OPTIONAL, unused by our own encoder */
+    ASN1_OCTET_STRING *ukm; /* OPTIONAL, unused by our own encoder */
 } GOST28147_KEYWRAP_PARAMS;
 
 DECLARE_ASN1_FUNCTIONS(GOST28147_KEYWRAP_PARAMS)
@@ -120,18 +120,18 @@ DECLARE_ASN1_FUNCTIONS(GOST28147_ENCRYPTED_KEY)
  * what's done in symhacks.h, but since this is a very local header file, I
  * prefered to put this hack directly here. -- Richard Levitte
  */
-# ifdef OPENSSL_SYS_VMS
-#  undef GOST_CLIENT_KEY_EXCHANGE_PARAMS_it
-#  define GOST_CLIENT_KEY_EXCHANGE_PARAMS_it      GOST_CLIENT_KEY_EXC_PARAMS_it
-#  undef GOST_CLIENT_KEY_EXCHANGE_PARAMS_new
-#  define GOST_CLIENT_KEY_EXCHANGE_PARAMS_new     GOST_CLIENT_KEY_EXC_PARAMS_new
-#  undef GOST_CLIENT_KEY_EXCHANGE_PARAMS_free
-#  define GOST_CLIENT_KEY_EXCHANGE_PARAMS_free    GOST_CLIENT_KEY_EXC_PARAMS_free
-#  undef d2i_GOST_CLIENT_KEY_EXCHANGE_PARAMS
-#  define d2i_GOST_CLIENT_KEY_EXCHANGE_PARAMS     d2i_GOST_CLIENT_KEY_EXC_PARAMS
-#  undef i2d_GOST_CLIENT_KEY_EXCHANGE_PARAMS
-#  define i2d_GOST_CLIENT_KEY_EXCHANGE_PARAMS     i2d_GOST_CLIENT_KEY_EXC_PARAMS
-# endif                         /* End of hack */
+#ifdef OPENSSL_SYS_VMS
+#undef GOST_CLIENT_KEY_EXCHANGE_PARAMS_it
+#define GOST_CLIENT_KEY_EXCHANGE_PARAMS_it GOST_CLIENT_KEY_EXC_PARAMS_it
+#undef GOST_CLIENT_KEY_EXCHANGE_PARAMS_new
+#define GOST_CLIENT_KEY_EXCHANGE_PARAMS_new GOST_CLIENT_KEY_EXC_PARAMS_new
+#undef GOST_CLIENT_KEY_EXCHANGE_PARAMS_free
+#define GOST_CLIENT_KEY_EXCHANGE_PARAMS_free GOST_CLIENT_KEY_EXC_PARAMS_free
+#undef d2i_GOST_CLIENT_KEY_EXCHANGE_PARAMS
+#define d2i_GOST_CLIENT_KEY_EXCHANGE_PARAMS d2i_GOST_CLIENT_KEY_EXC_PARAMS
+#undef i2d_GOST_CLIENT_KEY_EXCHANGE_PARAMS
+#define i2d_GOST_CLIENT_KEY_EXCHANGE_PARAMS i2d_GOST_CLIENT_KEY_EXC_PARAMS
+#endif /* End of hack */
 DECLARE_ASN1_FUNCTIONS(GOST_CLIENT_KEY_EXCHANGE_PARAMS)
 typedef struct {
     ASN1_OCTET_STRING *iv;

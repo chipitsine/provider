@@ -34,9 +34,9 @@
  * buffers.
  */
 void gf_mul64(const unsigned char *x, const unsigned char *y,
-              unsigned char *out);
+    unsigned char *out);
 void gf_mul128(const unsigned char *x, const unsigned char *y,
-               unsigned char *out);
+    unsigned char *out);
 
 /*
  * XOR 8 / 16 bytes of src into dst, in place: dst[i] ^= src[i].
@@ -74,7 +74,7 @@ static inline void gf_add128(unsigned char *dst, const unsigned char *src)
  * read into locals before dst is written.
  */
 static inline void xor_block64(unsigned char *dst, const unsigned char *a,
-                               const unsigned char *b)
+    const unsigned char *b)
 {
     uint64_t wa, wb;
 
@@ -85,7 +85,7 @@ static inline void xor_block64(unsigned char *dst, const unsigned char *a,
 }
 
 static inline void xor_block128(unsigned char *dst, const unsigned char *a,
-                                const unsigned char *b)
+    const unsigned char *b)
 {
     xor_block64(dst, a, b);
     xor_block64(dst + 8, a + 8, b + 8);
@@ -93,13 +93,13 @@ static inline void xor_block128(unsigned char *dst, const unsigned char *a,
 
 /*
  * Big-endian increment-by-one of an n-byte counter region, in place,
- * with correct wraparound (0xFF..FF -> 0x00..00). 
- */ 
+ * with correct wraparound (0xFF..FF -> 0x00..00).
+ */
 static inline void ctr_inc(unsigned char *ctr, size_t n)
 {
     size_t i;
 
-    for (i = n; i-- > 0; ) {
+    for (i = n; i-- > 0;) {
         if (++ctr[i])
             return;
     }

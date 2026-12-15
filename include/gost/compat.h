@@ -12,10 +12,10 @@
  */
 
 #ifndef GOST_COMPAT_H
-# define GOST_COMPAT_H
+#define GOST_COMPAT_H
 
-# include <openssl/opensslv.h>
-# include <openssl/asn1.h>
+#include <openssl/opensslv.h>
+#include <openssl/asn1.h>
 
 /*
  * OpenSSL 4.1 deprecates ASN1_STRING_length() and ASN1_STRING_set() in
@@ -28,10 +28,10 @@
  * length field, which ASN1_STRING_set() keeps non-negative), so the cast
  * to size_t loses nothing.
  */
-# if !OPENSSL_VERSION_PREREQ(4, 1)
-#  define ASN1_STRING_get_length(x) ((size_t)ASN1_STRING_length(x))
-#  define ASN1_STRING_set1_data(str, data, len) \
+#if !OPENSSL_VERSION_PREREQ(4, 1)
+#define ASN1_STRING_get_length(x) ((size_t)ASN1_STRING_length(x))
+#define ASN1_STRING_set1_data(str, data, len) \
     ASN1_STRING_set((str), (data), (int)(len))
-# endif
+#endif
 
 #endif /* GOST_COMPAT_H */

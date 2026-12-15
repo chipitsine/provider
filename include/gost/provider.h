@@ -11,12 +11,12 @@
  */
 
 #ifndef GOST_PROVIDER_H
-# define GOST_PROVIDER_H
+#define GOST_PROVIDER_H
 
-# include <openssl/core.h>
+#include <openssl/core.h>
 
 /* Provider name, also used in its property string */
-# define PROVIDER_NAME "gost"
+#define PROVIDER_NAME "gost"
 
 /*
  * "provider=gost" property string used in every OSSL_ALGORITHM entry
@@ -40,11 +40,11 @@ extern const OSSL_DISPATCH magma_mac_legacy_digest_functions[];
 extern const OSSL_DISPATCH grasshopper_mac_legacy_keymgmt_functions[];
 extern const OSSL_DISPATCH grasshopper_mac_legacy_signature_functions[];
 extern const OSSL_DISPATCH grasshopper_mac_legacy_digest_functions[];
-# ifdef GOST_LEGACY_TLS
+#ifdef GOST_LEGACY_TLS
 extern const OSSL_DISPATCH gost28147_89_mac_legacy_keymgmt_functions[];
 extern const OSSL_DISPATCH gost28147_89_mac_legacy_signature_functions[];
 extern const OSSL_DISPATCH gost28147_89_mac_legacy_digest_functions[];
-# endif
+#endif
 
 /*
  * Dotted OIDs of the GOST public key algorithms, used in the
@@ -53,17 +53,17 @@ extern const OSSL_DISPATCH gost28147_89_mac_legacy_digest_functions[];
  * in that file.
  */
 /* GOST R 34.10-2001 (RFC 4357) */
-# define OID_id_GostR3410_2001                           "1.2.643.2.2.19"
-# define OID_id_GostR3410_2001DH                         "1.2.643.2.2.98"
+#define OID_id_GostR3410_2001 "1.2.643.2.2.19"
+#define OID_id_GostR3410_2001DH "1.2.643.2.2.98"
 /* GOST R 34.10-2012 (RFC 9215) */
-# define OID_id_GostR3410_2012_256                       "1.2.643.7.1.1.1.1"
-# define OID_id_GostR3410_2012_512                       "1.2.643.7.1.1.1.2"
+#define OID_id_GostR3410_2012_256 "1.2.643.7.1.1.1.1"
+#define OID_id_GostR3410_2012_512 "1.2.643.7.1.1.1.2"
 
 /* Provider configuration parameters, see provider_get_param() */
-# define GOST_PARAM_CRYPT_PARAMS 0
-# define GOST_PARAM_PBE_PARAMS 1
-# define GOST_PARAM_PK_FORMAT 2
-# define GOST_PARAM_MAX 3
+#define GOST_PARAM_CRYPT_PARAMS 0
+#define GOST_PARAM_PBE_PARAMS 1
+#define GOST_PARAM_PK_FORMAT 2
+#define GOST_PARAM_MAX 3
 
 /* Provider context structure */
 typedef struct gost_provider_ctx_st {

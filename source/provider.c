@@ -33,10 +33,10 @@ extern const OSSL_ALGORITHM GOST_prov_kem[];
 const char PROPERTY_DEFINITION[] = "provider=" PROVIDER_NAME;
 
 #ifndef GOST_PROVIDER_VERSION_STR
-# error "GOST_PROVIDER_VERSION_STR is not defined (set by CMakeLists.txt)"
+#error "GOST_PROVIDER_VERSION_STR is not defined (set by CMakeLists.txt)"
 #endif
 #ifndef OPENSSL_GOST_PATCH
-# error "OpenSSL is not patched for gost-provider (see patches/README.md)"
+#error "OpenSSL is not patched for gost-provider (see patches/README.md)"
 #endif
 /* "buildinfo": the OpenSSL the provider was compiled against */
 #define GOST_PROVIDER_BUILDINFO "OpenSSL " OPENSSL_FULL_VERSION_STR " with the gost-provider patch"
@@ -122,11 +122,11 @@ static int gost_get_params(void *provctx, OSSL_PARAM params[])
 
 /* Query operation */
 static const OSSL_ALGORITHM *gost_query(void *provctx, int operation_id,
-                                        int *no_cache)
+    int *no_cache)
 {
     (void)provctx; /* mark as unused */
     *no_cache = 0;
-    
+
     switch (operation_id) {
     case OSSL_OP_DIGEST:
         return GOST_prov_digests;
@@ -160,7 +160,7 @@ static const OSSL_ALGORITHM *gost_query(void *provctx, int operation_id,
 
 /* Get capabilities */
 static int gost_get_capabilities(void *provctx, const char *capability,
-                                 OSSL_CALLBACK *cb, void *arg)
+    OSSL_CALLBACK *cb, void *arg)
 {
     (void)provctx; /* mark as unused */
     if (OPENSSL_strcasecmp(capability, "TLS-GROUP") == 0) {
@@ -178,13 +178,13 @@ static int gost_get_capabilities(void *provctx, const char *capability,
 static int register_gost_pbe(void)
 {
     if (!EVP_PBE_alg_add_type(EVP_PBE_TYPE_OUTER, NID_id_Gost28147_89,
-                               NID_id_Gost28147_89, NID_id_GostR3411_94,
-                               PKCS12_PBE_keyivgen))
+            NID_id_Gost28147_89, NID_id_GostR3411_94,
+            PKCS12_PBE_keyivgen))
         return 0;
 
     if (!EVP_PBE_alg_add_type(EVP_PBE_TYPE_OUTER, NID_gost89_cbc,
-                               NID_gost89_cbc, NID_id_GostR3411_94,
-                               PKCS12_PBE_keyivgen))
+            NID_gost89_cbc, NID_id_GostR3411_94,
+            PKCS12_PBE_keyivgen))
         return 0;
 
     return 1;
@@ -228,10 +228,10 @@ static int gost_provider_check_core(const OSSL_CORE_HANDLE *handle)
     }
     if (patched == NULL) {
         GOST_error_data(GOST_R_OPENSSL_NOT_PATCHED,
-                        "built for OpenSSL %s with the gost-provider patch, "
-                        "loaded into OpenSSL %s without it",
-                        OPENSSL_FULL_VERSION_STR,
-                        version != NULL ? version : "(unknown)");
+            "built for OpenSSL %s with the gost-provider patch, "
+            "loaded into OpenSSL %s without it",
+            OPENSSL_FULL_VERSION_STR,
+            version != NULL ? version : "(unknown)");
         return OSSL_ERR;
     }
     /*
@@ -283,9 +283,9 @@ static int gost_provider_init_params(PROVIDER_CTX *ctx, const OSSL_CORE_HANDLE *
 
 const char *provider_get_param(PROVIDER_CTX *ctx, int control)
 {
-   /* Переменные окружения для получения настроек.
-      ВНИМАНИЕ: последовательность и количество сверять со значениями GOST_PARAM_* в <gost/provider.h>!
-    */
+    /* Переменные окружения для получения настроек.
+       ВНИМАНИЕ: последовательность и количество сверять со значениями GOST_PARAM_* в <gost/provider.h>!
+     */
     static const char *const gost_envnames[GOST_PARAM_MAX] = {
         [GOST_PARAM_CRYPT_PARAMS] = "CRYPT_PARAMS",
         [GOST_PARAM_PBE_PARAMS] = "GOST_PBE_HMAC",
@@ -306,12 +306,12 @@ const char *provider_get_param(PROVIDER_CTX *ctx, int control)
 }
 
 int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
-                       const OSSL_DISPATCH *in,
-                       const OSSL_DISPATCH **out,
-                       void **provctx)
+    const OSSL_DISPATCH *in,
+    const OSSL_DISPATCH **out,
+    void **provctx)
 {
     PROVIDER_CTX *ctx;
- 
+
     *provctx = NULL;
 
     ctx = OPENSSL_zalloc(sizeof(PROVIDER_CTX));

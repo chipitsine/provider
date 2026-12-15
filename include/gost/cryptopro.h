@@ -18,10 +18,10 @@
  */
 
 #ifndef GOST_CRYPTOPRO_H
-# define GOST_CRYPTOPRO_H
+#define GOST_CRYPTOPRO_H
 
-# include <openssl/core.h>
-# include <gost/crypto.h>
+#include <openssl/core.h>
+#include <gost/crypto.h>
 
 /**********************************************************************
  *    source/cryptopro/cryptopro_keywrap.c: CryptoPro key wrap        *
@@ -37,9 +37,9 @@
  * outputKey - 32byte buffer to store diversified key
  */
 void keyDiversifyCryptoPro(gost_ctx *ctx,
-                           const unsigned char *inputKey,
-                           const unsigned char *ukm,
-                           unsigned char *outputKey);
+    const unsigned char *inputKey,
+    const unsigned char *ukm,
+    unsigned char *outputKey);
 
 /*-
  * Wraps key using RFC 4357 6.3
@@ -50,10 +50,10 @@ void keyDiversifyCryptoPro(gost_ctx *ctx,
  * wrappedKey - 44-byte buffer to store wrapped key
  */
 int keyWrapCryptoPro(gost_ctx *ctx,
-                     const unsigned char *keyExchangeKey,
-                     const unsigned char *ukm,
-                     const unsigned char *sessionKey,
-                     unsigned char *wrappedKey);
+    const unsigned char *keyExchangeKey,
+    const unsigned char *ukm,
+    const unsigned char *sessionKey,
+    unsigned char *wrappedKey);
 
 /*-
  * Unwraps key using RFC 4357 6.4
@@ -66,22 +66,22 @@ int keyWrapCryptoPro(gost_ctx *ctx,
  * Returns 1 if key is decrypted successfully, and 0 if MAC doesn't match
  */
 int keyUnwrapCryptoPro(gost_ctx *ctx,
-                       const unsigned char *keyExchangeKey,
-                       const unsigned char *wrappedKey,
-                       unsigned char *sessionKey);
+    const unsigned char *keyExchangeKey,
+    const unsigned char *wrappedKey,
+    unsigned char *sessionKey);
 
 /**********************************************************************
  *    source/cryptopro/keybag.c: PKCS#12 shrouded keybag (decode)     *
  **********************************************************************/
 
 /* OID literals -- single source of truth. */
-# define OID_PBE_CRYPTOPRO_KEYBAG       "1.2.840.113549.1.12.1.80"
-# define SN_PBE_CRYPTOPRO_KEYBAG        "pbe-cryptopro-keybag"
-# define LN_PBE_CRYPTOPRO_KEYBAG        "CryptoPro shrouded-keybag PBE"
+#define OID_PBE_CRYPTOPRO_KEYBAG "1.2.840.113549.1.12.1.80"
+#define SN_PBE_CRYPTOPRO_KEYBAG "pbe-cryptopro-keybag"
+#define LN_PBE_CRYPTOPRO_KEYBAG "CryptoPro shrouded-keybag PBE"
 
-# define OID_CRYPTOPRO_KEYBAG_UNWRAP    "1.2.643.7.1.99.1.1"
-# define SN_CRYPTOPRO_KEYBAG_UNWRAP     "cryptopro-keybag-unwrap"
-# define LN_CRYPTOPRO_KEYBAG_UNWRAP     "CryptoPro shrouded-keybag CEK unwrap"
+#define OID_CRYPTOPRO_KEYBAG_UNWRAP "1.2.643.7.1.99.1.1"
+#define SN_CRYPTOPRO_KEYBAG_UNWRAP "cryptopro-keybag-unwrap"
+#define LN_CRYPTOPRO_KEYBAG_UNWRAP "CryptoPro shrouded-keybag CEK unwrap"
 
 /* OID/NID registration. Resolves both
  * `pbe-cryptopro-keybag` and `cryptopro-keybag-unwrap` into NIDs

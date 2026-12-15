@@ -15,40 +15,40 @@
  */
 #define C(str) (void *)(str)
 static const OSSL_ITEM gost_str_reasons[] = {
-    { GOST_R_BAD_KEY_PARAMETERS_FORMAT,         C("bad key parameters format") },
-    { GOST_R_BAD_PKEY_PARAMETERS_FORMAT,        C("bad pkey parameters format") },
-    { GOST_R_CANNOT_PACK_EPHEMERAL_KEY,         C("cannot pack ephemeral key") },
-    { GOST_R_CIPHER_NOT_FOUND,                  C("cipher not found") },
-    { GOST_R_ERROR_COMPUTING_SHARED_KEY,        C("error computing shared key") },
-    { GOST_R_ERROR_PARSING_KEY_TRANSPORT_INFO,  C("error parsing key transport info") },
-    { GOST_R_ERROR_POINT_MUL,                   C("error point mul") },
-    { GOST_R_INCOMPATIBLE_PEER_KEY,             C("incompatible peer key") },
-    { GOST_R_INVALID_CIPHER_PARAMS,             C("invalid cipher params") },
-    { GOST_R_INVALID_CIPHER_PARAM_OID,          C("invalid cipher param oid") },
-    { GOST_R_INVALID_DIGEST_TYPE,               C("invalid digest type") },
-    { GOST_R_INVALID_IV_LENGTH,                 C("invalid iv length") },
-    { GOST_R_INVALID_MAC_KEY_LENGTH,            C("invalid mac key length") },
-    { GOST_R_INVALID_MAC_KEY_SIZE,              C("invalid mac key size") },
-    { GOST_R_INVALID_MAC_PARAMS,                C("invalid mac params") },
-    { GOST_R_INVALID_MAC_SIZE,                  C("invalid mac size") },
-    { GOST_R_INVALID_PARAMSET,                  C("invalid paramset") },
-    { GOST_R_KEY_IS_NOT_INITIALIZED,            C("key is not initialized") },
-    { GOST_R_KEY_PARAMETERS_MISSING,            C("key parameters missing") },
-    { GOST_R_MAC_KEY_NOT_SET,                   C("mac key not set") },
-    { GOST_R_NO_PEER_KEY,                       C("no peer key") },
-    { GOST_R_RNG_ERROR,                         C("rng error") },
-    { GOST_R_SIGNATURE_MISMATCH,                C("signature mismatch") },
-    { GOST_R_SIGNATURE_PARTS_GREATER_THAN_Q,    C("signature parts greater than q") },
-    { GOST_R_UKM_NOT_SET,                       C("ukm not set") },
-    { GOST_R_BAD_ORDER,                         C("bad order") },
-    { GOST_R_BAD_MAC,                           C("bad mac") },
-    { GOST_R_INVALID_CIPHER,                    C("invalid cipher") },
-    { GOST_R_ERROR_COMPUTING_EXPORT_KEYS,       C("error computing export keys") },
-    { GOST_R_CANNOT_UNPACK_EPHEMERAL_KEY,       C("cannot unpack ephemeral key") },
-    { GOST_R_OUTPUT_BUFFER_TOO_SMALL,           C("output buffer too small") },
-    { GOST_R_OPENSSL_NOT_PATCHED,               C("openssl not patched for gost-provider") },
-    { GOST_R_OPENSSL_VERSION_MISMATCH,          C("openssl version mismatch") },
-    { GOST_R_NO_PARAMSET,                       C("paramset not specified") },
+    { GOST_R_BAD_KEY_PARAMETERS_FORMAT, C("bad key parameters format") },
+    { GOST_R_BAD_PKEY_PARAMETERS_FORMAT, C("bad pkey parameters format") },
+    { GOST_R_CANNOT_PACK_EPHEMERAL_KEY, C("cannot pack ephemeral key") },
+    { GOST_R_CIPHER_NOT_FOUND, C("cipher not found") },
+    { GOST_R_ERROR_COMPUTING_SHARED_KEY, C("error computing shared key") },
+    { GOST_R_ERROR_PARSING_KEY_TRANSPORT_INFO, C("error parsing key transport info") },
+    { GOST_R_ERROR_POINT_MUL, C("error point mul") },
+    { GOST_R_INCOMPATIBLE_PEER_KEY, C("incompatible peer key") },
+    { GOST_R_INVALID_CIPHER_PARAMS, C("invalid cipher params") },
+    { GOST_R_INVALID_CIPHER_PARAM_OID, C("invalid cipher param oid") },
+    { GOST_R_INVALID_DIGEST_TYPE, C("invalid digest type") },
+    { GOST_R_INVALID_IV_LENGTH, C("invalid iv length") },
+    { GOST_R_INVALID_MAC_KEY_LENGTH, C("invalid mac key length") },
+    { GOST_R_INVALID_MAC_KEY_SIZE, C("invalid mac key size") },
+    { GOST_R_INVALID_MAC_PARAMS, C("invalid mac params") },
+    { GOST_R_INVALID_MAC_SIZE, C("invalid mac size") },
+    { GOST_R_INVALID_PARAMSET, C("invalid paramset") },
+    { GOST_R_KEY_IS_NOT_INITIALIZED, C("key is not initialized") },
+    { GOST_R_KEY_PARAMETERS_MISSING, C("key parameters missing") },
+    { GOST_R_MAC_KEY_NOT_SET, C("mac key not set") },
+    { GOST_R_NO_PEER_KEY, C("no peer key") },
+    { GOST_R_RNG_ERROR, C("rng error") },
+    { GOST_R_SIGNATURE_MISMATCH, C("signature mismatch") },
+    { GOST_R_SIGNATURE_PARTS_GREATER_THAN_Q, C("signature parts greater than q") },
+    { GOST_R_UKM_NOT_SET, C("ukm not set") },
+    { GOST_R_BAD_ORDER, C("bad order") },
+    { GOST_R_BAD_MAC, C("bad mac") },
+    { GOST_R_INVALID_CIPHER, C("invalid cipher") },
+    { GOST_R_ERROR_COMPUTING_EXPORT_KEYS, C("error computing export keys") },
+    { GOST_R_CANNOT_UNPACK_EPHEMERAL_KEY, C("cannot unpack ephemeral key") },
+    { GOST_R_OUTPUT_BUFFER_TOO_SMALL, C("output buffer too small") },
+    { GOST_R_OPENSSL_NOT_PATCHED, C("openssl not patched for gost-provider") },
+    { GOST_R_OPENSSL_VERSION_MISMATCH, C("openssl version mismatch") },
+    { GOST_R_NO_PARAMSET, C("paramset not specified") },
     { 0, NULL }
 };
 #undef C
@@ -146,7 +146,7 @@ void GOST_err_detach(const OSSL_CORE_HANDLE *handle)
 
 /* core_vset_error() takes a va_list; there is no format here */
 static void core_set_error(const OSSL_CORE_HANDLE *handle, uint32_t reason,
-                           const char *fmt, ...)
+    const char *fmt, ...)
 {
     va_list args;
 
@@ -156,7 +156,7 @@ static void core_set_error(const OSSL_CORE_HANDLE *handle, uint32_t reason,
 }
 
 static int raise_via_core(const char *file, int line, const char *func,
-                          uint32_t reason, const char *fmt, va_list *args)
+    uint32_t reason, const char *fmt, va_list *args)
 {
     const OSSL_CORE_HANDLE *handle = NULL;
     int i;
@@ -196,7 +196,7 @@ static void standalone_init(void)
 }
 
 static void raise_standalone(const char *file, int line, const char *func,
-                             uint32_t reason, const char *fmt, va_list *args)
+    uint32_t reason, const char *fmt, va_list *args)
 {
     int lib, r;
 
@@ -207,7 +207,8 @@ static void raise_standalone(const char *file, int line, const char *func,
         r = ERR_GET_REASON(reason);
     } else {
         lib = CRYPTO_THREAD_run_once(&standalone_once, standalone_init)
-              ? standalone_lib : 0;
+            ? standalone_lib
+            : 0;
         r = (int)reason;
     }
     if (fmt != NULL)
@@ -223,7 +224,7 @@ void gost_raise(const char *file, int line, const char *func, uint32_t reason)
 }
 
 void gost_raise_data(const char *file, int line, const char *func,
-                     uint32_t reason, const char *fmt, ...)
+    uint32_t reason, const char *fmt, ...)
 {
     va_list args;
 

@@ -16,13 +16,13 @@
  */
 
 #ifndef GOST_EC_H
-# define GOST_EC_H
+#define GOST_EC_H
 
-# include <stddef.h>
-# include <openssl/bn.h>
-# include <openssl/ec.h>
-# include <openssl/evp.h>
-# include <gost/provider.h>
+#include <stddef.h>
+#include <openssl/bn.h>
+#include <openssl/ec.h>
+#include <openssl/evp.h>
+#include <gost/provider.h>
 
 typedef struct gost_groups_st GOST_GROUPS;
 typedef struct gost_key_st GOST_KEY;
@@ -43,21 +43,21 @@ const EC_GROUP *GOST_GROUPS_find(const GOST_GROUPS *ctx, int nid);
  **********************************************************************/
 
 /* GOST_KEY additional flags */
-# define KEY_COMPUTE_PUBLIC  1
-# define KEY_CHECK_PARAMSET  2
-# define KEY_CHECK_PUBLIC    4
-# define KEY_CHECK_PRIVATE   8
-# define KEY_CHECK_PAIR (KEY_CHECK_PUBLIC | KEY_CHECK_PRIVATE)
-# define KEY_CHECK_ALL (KEY_CHECK_PAIR | KEY_CHECK_PARAMSET)
+#define KEY_COMPUTE_PUBLIC 1
+#define KEY_CHECK_PARAMSET 2
+#define KEY_CHECK_PUBLIC 4
+#define KEY_CHECK_PRIVATE 8
+#define KEY_CHECK_PAIR (KEY_CHECK_PUBLIC | KEY_CHECK_PRIVATE)
+#define KEY_CHECK_ALL (KEY_CHECK_PAIR | KEY_CHECK_PARAMSET)
 
 struct gost_key_st {
     int type;
-    EC_GROUP *group;        /* group parameters */
-    EC_POINT *pubkey;       /* public key */
-    BIGNUM *pkey;           /* private key */
-    PROVIDER_CTX *provctx;  /* provider context (needed for fetching
-                               parameters and random data for key
-                               generation) */
+    EC_GROUP *group; /* group parameters */
+    EC_POINT *pubkey; /* public key */
+    BIGNUM *pkey; /* private key */
+    PROVIDER_CTX *provctx; /* provider context (needed for fetching
+                              parameters and random data for key
+                              generation) */
 };
 
 int is_gost_pkey_nid(int pkey_nid);
@@ -81,18 +81,18 @@ int GOST_KEY_match(const GOST_KEY *, const GOST_KEY *, int selection);
 int GOST_KEY_validate(const GOST_KEY *key, int selection, int checktype);
 GOST_KEY *GOST_KEY_from_pubkey(PROVIDER_CTX *provctx, const EVP_PKEY *pkey);
 GOST_KEY *GOST_KEY_new_ephemeral(PROVIDER_CTX *provctx, int type,
-                                 const EC_GROUP *group);
+    const EC_GROUP *group);
 
 /*
  * Raw key representation: private key and public point (X || Y) as
  * little-endian octet strings of the field size
  */
 int gost_set_raw_pub_key(GOST_KEY *key, const unsigned char *buf,
-                         size_t buflen);
+    size_t buflen);
 int gost_get_raw_pub_key(const GOST_KEY *key, unsigned char **out,
-                         size_t *outlen);
+    size_t *outlen);
 int gost_get_raw_priv_key(const GOST_KEY *key, unsigned char **out,
-                          int *outlen);
+    int *outlen);
 
 /**********************************************************************
  *    source/ec/keygen.c: key generation                              *
@@ -127,14 +127,14 @@ struct gost_ecdhe_ctx_st {
 };
 
 int pkey_gost_ec_derive(GOST_ECDHE_CTX *ctx,
-                        unsigned char *out, size_t outsize,
-                        size_t *outlen);
+    unsigned char *out, size_t outsize,
+    size_t *outlen);
 /* Raw (EC)DHE, no UKM required -- for TLS 1.3 GOST groups, see
  * derive.c for why this is not just pkey_gost_ec_derive() with
  * a default UKM plugged in. */
 int gost_ec_derive_raw(GOST_ECDHE_CTX *ctx,
-                       unsigned char *out, size_t outsize,
-                       size_t *outlen);
+    unsigned char *out, size_t outsize,
+    size_t *outlen);
 
 /**********************************************************************
  *    source/ec/sign.c: key generation and signature                  *
@@ -142,10 +142,10 @@ int gost_ec_derive_raw(GOST_ECDHE_CTX *ctx,
 
 int gost_ec_keygen(GOST_KEY *key);
 int gost_ec_sign(const GOST_KEY *key,
-                 const unsigned char *tbs, size_t tbslen,
-                 unsigned char *sig, size_t *siglen, size_t sigsize);
+    const unsigned char *tbs, size_t tbslen,
+    unsigned char *sig, size_t *siglen, size_t sigsize);
 int gost_ec_verify(const GOST_KEY *key,
-                   const unsigned char *sig, size_t siglen,
-                   const unsigned char *tbs, size_t tbslen);
+    const unsigned char *sig, size_t siglen,
+    const unsigned char *tbs, size_t tbslen);
 
 #endif /* GOST_EC_H */
