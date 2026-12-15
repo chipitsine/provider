@@ -14,12 +14,15 @@ jobs:
         steps:
             - uses: actions/checkout@v5
 
+            # The version OpenSSL checks its code with (mirrors-clang-format
+            # in its .pre-commit-config.yaml); .clang-format is taken from
+            # OpenSSL. Ubuntu 24.04 packages only clang-format 18, which
+            # formats differently (e.g. backslashes of multi-line macros).
             - name: Install clang-format
-              run: |
-                sudo apt-get update
-                sudo apt-get install -y clang-format-18
+              run: pipx install clang-format==21.1.6
 
             - name: Check C formatting
               run: |
-                clang-format-18 --dry-run --Werror --ferror-limit=1 --style=file:.clang-format \
+                clang-format --version
+                clang-format --dry-run --Werror --ferror-limit=1 --style=file:.clang-format \
                   source/asn1.c source/errors.c source/provider.c source/tls.c
