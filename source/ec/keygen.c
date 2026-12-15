@@ -112,18 +112,18 @@ GOST_KEY *GOST_GEN_CTX_generate(GOST_GEN_CTX *ctx)
     return key;
 }
 
-int GOST_GEN_CTX_set_template(GOST_GEN_CTX *ctx, const GOST_KEY *template)
+int GOST_GEN_CTX_set_template(GOST_GEN_CTX *ctx, const GOST_KEY *tmpl)
 {
-    if (ctx == NULL || template == NULL)
+    if (ctx == NULL || tmpl == NULL)
         return OSSL_ERR;
 
-    if (ctx->type != template->type)
+    if (ctx->type != tmpl->type)
         return OSSL_ERR;
 
-    if (template->group == NULL)
+    if (tmpl->group == NULL)
         return OSSL_ERR;
 
-    ctx->paramset_nid = EC_GROUP_get_curve_name(template->group);
+    ctx->paramset_nid = EC_GROUP_get_curve_name(tmpl->group);
     if (ctx->paramset_nid == NID_undef)
         return OSSL_ERR;
 

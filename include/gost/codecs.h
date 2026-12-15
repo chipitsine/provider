@@ -17,8 +17,10 @@
 #include <openssl/x509.h>
 #include <gost/ec.h>
 
-/* Encode the public key into an X509_PUBKEY (SubjectPublicKeyInfo) --
- * used by asymciphers/a_cipher.c and kem/kem.c for the ephemeral key. */
+/*
+ * Encode the public key into an X509_PUBKEY (SubjectPublicKeyInfo) --
+ * used by asymciphers/a_cipher.c and kem/kem.c for the ephemeral key.
+ */
 int gost_pub_encode_x509(X509_PUBKEY *pub, const GOST_KEY *key);
 
 #endif /* GOST_CODECS_H */

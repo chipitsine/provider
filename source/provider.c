@@ -39,26 +39,28 @@ const char PROPERTY_DEFINITION[] = "provider=" PROVIDER_NAME;
 #error "OpenSSL is not patched for gost-provider (see patches/README.md)"
 #endif
 /* "buildinfo": the OpenSSL the provider was compiled against */
-#define GOST_PROVIDER_BUILDINFO "OpenSSL " OPENSSL_FULL_VERSION_STR " with the gost-provider patch"
+#define GOST_PROVIDER_BUILDINFO \
+    "OpenSSL " OPENSSL_FULL_VERSION_STR " with the gost-provider patch"
 
-/* Указатель на функцию ядра для получения параметров */
+/* Core function to get parameters */
 static OSSL_FUNC_core_get_params_fn *c_get_params = NULL;
 
 static void gost_provider_ctx_free(void *provctx)
 {
     PROVIDER_CTX *ctx = (PROVIDER_CTX *)provctx;
+
     if (ctx != NULL) {
         int i;
+
         /* free params */
-        for (i = 0; i < GOST_PARAM_MAX; i++) {
-            if (ctx->params[i] != NULL) {
-                OPENSSL_free(ctx->params[i]);
-            }
-        }
+        for (i = 0; i < GOST_PARAM_MAX; i++)
+            OPENSSL_free(ctx->params[i]);
         GOST_GROUPS_cleanup(ctx->groups);
         OSSL_LIB_CTX_free(ctx->libctx);
-        /* The core frees its handle after teardown: stop reporting errors
-         * through it (see source/errors.c) */
+        /*
+         * The core frees its handle after teardown: stop reporting errors
+         * through it (see source/errors.c)
+         */
         GOST_err_detach(ctx->handle);
         OPENSSL_clear_free(ctx, sizeof(*ctx));
     }
@@ -75,48 +77,31 @@ static const OSSL_PARAM gost_param_types[] = {
 
 static const OSSL_PARAM *gost_gettable_params(void *provctx)
 {
-    (void)provctx; /* mark as unused */
+    (void)provctx;
     return gost_param_types;
 }
 
 static int gost_get_params(void *provctx, OSSL_PARAM params[])
 {
     OSSL_PARAM *p;
-    int ret;
 
-    (void)provctx; /* mark as unused */
+    (void)provctx;
 
     p = OSSL_PARAM_locate(params, OSSL_PROV_PARAM_NAME);
-    if (p != NULL) {
-        ret = OSSL_PARAM_set_utf8_ptr(p, "GOST Provider");
-        if (ret == 0) {
-            return OSSL_ERR;
-        }
-    }
+    if (p != NULL && !OSSL_PARAM_set_utf8_ptr(p, "GOST Provider"))
+        return OSSL_ERR;
+    /* the provider's own version (project() in CMakeLists.txt) */
     p = OSSL_PARAM_locate(params, OSSL_PROV_PARAM_VERSION);
-    if (p != NULL) {
-        /* the provider's own version (project() in CMakeLists.txt) */
-        ret = OSSL_PARAM_set_utf8_ptr(p, GOST_PROVIDER_VERSION_STR);
-        if (ret == 0) {
-            return OSSL_ERR;
-        }
-    }
+    if (p != NULL && !OSSL_PARAM_set_utf8_ptr(p, GOST_PROVIDER_VERSION_STR))
+        return OSSL_ERR;
+    /* the OpenSSL (patched) the provider was compiled against */
     p = OSSL_PARAM_locate(params, OSSL_PROV_PARAM_BUILDINFO);
-    if (p != NULL) {
-        /* the OpenSSL (patched) the provider was compiled against */
-        ret = OSSL_PARAM_set_utf8_ptr(p, GOST_PROVIDER_BUILDINFO);
-        if (ret == 0) {
-            return OSSL_ERR;
-        }
-    }
+    if (p != NULL && !OSSL_PARAM_set_utf8_ptr(p, GOST_PROVIDER_BUILDINFO))
+        return OSSL_ERR;
+    /* always 1 */
     p = OSSL_PARAM_locate(params, OSSL_PROV_PARAM_STATUS);
-    if (p != NULL) {
-        /* always return 1 */
-        ret = OSSL_PARAM_set_int(p, 1);
-        if (ret == 0) {
-            return OSSL_ERR;
-        }
-    }
+    if (p != NULL && !OSSL_PARAM_set_int(p, 1))
+        return OSSL_ERR;
     return OSSL_OK;
 }
 
@@ -124,7 +109,7 @@ static int gost_get_params(void *provctx, OSSL_PARAM params[])
 static const OSSL_ALGORITHM *gost_query(void *provctx, int operation_id,
     int *no_cache)
 {
-    (void)provctx; /* mark as unused */
+    (void)provctx;
     *no_cache = 0;
 
     switch (operation_id) {
@@ -162,19 +147,17 @@ static const OSSL_ALGORITHM *gost_query(void *provctx, int operation_id,
 static int gost_get_capabilities(void *provctx, const char *capability,
     OSSL_CALLBACK *cb, void *arg)
 {
-    (void)provctx; /* mark as unused */
-    if (OPENSSL_strcasecmp(capability, "TLS-GROUP") == 0) {
+    (void)provctx;
+    if (OPENSSL_strcasecmp(capability, "TLS-GROUP") == 0)
         return tls_group_capabilities(cb, arg);
-    }
 
-    if (OPENSSL_strcasecmp(capability, "TLS-SIGALG") == 0) {
+    if (OPENSSL_strcasecmp(capability, "TLS-SIGALG") == 0)
         return tls_sigalg_capabilities(cb, arg);
-    }
 
     return OSSL_OK;
 }
 
-/* Legacy PKCS#12 PBE for GOST 28147-89 (RFC 7292 Appendix B.2 KDF).*/
+/* Legacy PKCS#12 PBE for GOST 28147-89 (RFC 7292 Appendix B.2 KDF) */
 static int register_gost_pbe(void)
 {
     if (!EVP_PBE_alg_add_type(EVP_PBE_TYPE_OUTER, NID_id_Gost28147_89,
@@ -243,15 +226,16 @@ static int gost_provider_check_core(const OSSL_CORE_HANDLE *handle)
      *
     if (strcmp(patched, OPENSSL_FULL_VERSION_STR) != 0) {
         GOST_error_data(GOST_R_OPENSSL_VERSION_MISMATCH,
-                        "built for OpenSSL %s, loaded into OpenSSL %s",
-                        OPENSSL_FULL_VERSION_STR, patched);
+            "built for OpenSSL %s, loaded into OpenSSL %s",
+            OPENSSL_FULL_VERSION_STR, patched);
         return OSSL_ERR;
     }
      */
     return OSSL_OK;
 }
 
-static int gost_provider_init_params(PROVIDER_CTX *ctx, const OSSL_CORE_HANDLE *handle)
+static int gost_provider_init_params(PROVIDER_CTX *ctx,
+    const OSSL_CORE_HANDLE *handle)
 {
     char *list[GOST_PARAM_MAX] = { NULL };
     OSSL_PARAM params[] = {
@@ -261,21 +245,21 @@ static int gost_provider_init_params(PROVIDER_CTX *ctx, const OSSL_CORE_HANDLE *
         OSSL_PARAM_END
     };
 
-    if (c_get_params == NULL) {
+    if (c_get_params == NULL)
         return OSSL_ERR;
-    }
     if (c_get_params(handle, params)) {
         size_t i;
-        for (i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
+
+        for (i = 0; i < GOST_PARAM_MAX; i++) {
             char *value = list[i];
+
             if (value != NULL && value[0] != '\0') {
                 ctx->params[i] = OPENSSL_strdup(value);
-                if (ctx->params[i] == NULL) {
+                if (ctx->params[i] == NULL)
                     return OSSL_ERR;
-                }
             }
         }
-        return OSSL_OK; /* success */
+        return OSSL_OK;
     }
 
     return OSSL_ERR;
@@ -283,24 +267,24 @@ static int gost_provider_init_params(PROVIDER_CTX *ctx, const OSSL_CORE_HANDLE *
 
 const char *provider_get_param(PROVIDER_CTX *ctx, int control)
 {
-    /* Переменные окружения для получения настроек.
-       ВНИМАНИЕ: последовательность и количество сверять со значениями GOST_PARAM_* в <gost/provider.h>!
-     */
+    /* Environment variables that supply the settings */
     static const char *const gost_envnames[GOST_PARAM_MAX] = {
         [GOST_PARAM_CRYPT_PARAMS] = "CRYPT_PARAMS",
         [GOST_PARAM_PBE_PARAMS] = "GOST_PBE_HMAC",
         [GOST_PARAM_PK_FORMAT] = "GOST_PK_FORMAT",
     };
-    const char *env = NULL;
 
-    if (ctx == NULL || control < 0 || control >= GOST_PARAM_MAX) {
+    if (ctx == NULL)
         return NULL;
-    }
+
+    if (control < 0 || control >= GOST_PARAM_MAX)
+        return NULL; /* invalid control */
+
     if (gost_envnames[control] != NULL) {
-        env = getenv(gost_envnames[control]);
-    }
-    if (env != NULL && *env != '\0') {
-        return env;
+        const char *env = getenv(gost_envnames[control]);
+
+        if (env != NULL && *env != '\0')
+            return env;
     }
     return ctx->params[control];
 }
@@ -314,10 +298,9 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
 
     *provctx = NULL;
 
-    ctx = OPENSSL_zalloc(sizeof(PROVIDER_CTX));
-    if (ctx == NULL) {
+    ctx = OPENSSL_zalloc(sizeof(*ctx));
+    if (ctx == NULL)
         return OSSL_ERR;
-    }
 
     ctx->handle = handle;
 
@@ -337,7 +320,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
         return OSSL_ERR;
     }
 
-    /* Получение необходимых функций ядра*/
+    /* Get the core functions we need */
     for (; in->function_id != 0; in++) {
         switch (in->function_id) {
         case OSSL_FUNC_CORE_GET_PARAMS:
@@ -352,7 +335,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
         return OSSL_ERR;
     }
 
-    /* Получаем параметры из конфигурационного файла */
+    /* Get the parameters from the configuration file */
     if (gost_provider_init_params(ctx, handle) != OSSL_OK) {
         gost_provider_ctx_free(ctx);
         return OSSL_ERR;
@@ -365,18 +348,22 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
         return OSSL_ERR;
     }
 
-    /* Register legacy PKCS#12 PBE for GOST 28147-89 (libcrypto-global,
-     * no provider dispatch table exists for it — see gost_pbe.c). */
+    /*
+     * Register legacy PKCS#12 PBE for GOST 28147-89 (libcrypto-global,
+     * no provider dispatch table exists for it — see gost_pbe.c).
+     */
     if (!register_gost_pbe()) {
         gost_provider_ctx_free(ctx);
         return OSSL_ERR;
     }
 
-    /* Decode-only CryptoPro proprietary keybag PBE (OID
+    /*
+     * Decode-only CryptoPro proprietary keybag PBE (OID
      * 1.2.840.113549.1.12.1.80) — lets `openssl pkcs12` read PFX files
      * exported by CryptoPro CSP's `certmgr -export -pfx`. OID/NID
      * registration must happen before the EVP_PBE_alg_add_type call,
-     * which consumes the NIDs cached here. See cryptopro/keybag.c. */
+     * which consumes the NIDs cached here. See cryptopro/keybag.c.
+     */
     if (!bind_cryptopro_keybag_oids()
         || !register_cryptopro_keybag_pbe()) {
         gost_provider_ctx_free(ctx);

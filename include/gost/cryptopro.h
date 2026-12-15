@@ -32,9 +32,9 @@
  * Diversifies key using random UserKey Material
  * Implements RFC 4357 p 6.5 key diversification algorithm
  *
- * inputKey - 32byte key to be diversified
- * ukm - 8byte user key material
- * outputKey - 32byte buffer to store diversified key
+ * inputKey - 32-byte key to be diversified
+ * ukm - 8-byte user key material
+ * outputKey - 32-byte buffer to store diversified key
  */
 void keyDiversifyCryptoPro(gost_ctx *ctx,
     const unsigned char *inputKey,
@@ -59,10 +59,10 @@ int keyWrapCryptoPro(gost_ctx *ctx,
  * Unwraps key using RFC 4357 6.4
  * ctx - gost encryption context, initialized with some S-boxes
  * keyExchangeKey 32-byte shared key
- * wrappedKey  44 byte key to be unwrapped (concatenation of 8-byte UKM,
- * 32 byte  encrypted key and 4 byte MAC
+ * wrappedKey - 44-byte key to be unwrapped (concatenation of 8-byte UKM,
+ * 32-byte encrypted key and 4-byte MAC)
  *
- * sessionKEy - 32byte buffer to store sessionKey in
+ * sessionKey - 32-byte buffer to store sessionKey in
  * Returns 1 if key is decrypted successfully, and 0 if MAC doesn't match
  */
 int keyUnwrapCryptoPro(gost_ctx *ctx,
@@ -83,31 +83,35 @@ int keyUnwrapCryptoPro(gost_ctx *ctx,
 #define SN_CRYPTOPRO_KEYBAG_UNWRAP "cryptopro-keybag-unwrap"
 #define LN_CRYPTOPRO_KEYBAG_UNWRAP "CryptoPro shrouded-keybag CEK unwrap"
 
-/* OID/NID registration. Resolves both
- * `pbe-cryptopro-keybag` and `cryptopro-keybag-unwrap` into NIDs
- * (creating them if absent, looking them up if `OBJ_create` reports
- * `OBJ_R_OID_EXISTS` from a prior load). Idempotent -- safe to invoke
- * twice in the same process if the provider is loaded under two names.
- * Must be called from `OSSL_provider_init` BEFORE `register_cryptopro
- * _keybag_pbe` because the latter consumes the NIDs cached here. */
+/*
+ * OID/NID registration. Resolves both `pbe-cryptopro-keybag` and
+ * `cryptopro-keybag-unwrap` into NIDs (creating them if absent, looking
+ * them up if `OBJ_create` reports `OBJ_R_OID_EXISTS` from a prior load).
+ * Idempotent -- safe to invoke twice in the same process if the provider
+ * is loaded under two names. Must be called from `OSSL_provider_init`
+ * BEFORE `register_cryptopro_keybag_pbe` because the latter consumes the
+ * NIDs cached here.
+ */
 int bind_cryptopro_keybag_oids(void);
 
-/* PBE algorithm registration. Wires the OID
- * `1.2.840.113549.1.12.1.80` to `EVP_PBE_TYPE_OUTER` with a
- * libcrypto-global keygen that derives K via `legacy_pbe_kdf` from the
- * password+salt+iters in `bagParams`, then injects K and salt[:8] into
- * the `cryptopro-keybag-unwrap` cipher's per-ctx state via
- * `EVP_CipherInit_ex2`. Must be called AFTER the provider's cipher
- * dispatch is published (i.e. after `*out = provider_functions` in
- * `OSSL_provider_init`'s caller chain -- in practice we call it before
- * the chain returns, after `bind_cryptopro_keybag_oids`). */
+/*
+ * PBE algorithm registration. Wires the OID `1.2.840.113549.1.12.1.80`
+ * to `EVP_PBE_TYPE_OUTER` with a libcrypto-global keygen that derives K
+ * via `legacy_pbe_kdf` from the password+salt+iters in `bagParams`, then
+ * injects K and salt[:8] into the `cryptopro-keybag-unwrap` cipher's
+ * per-ctx state via `EVP_CipherInit_ex2`. Called from
+ * `OSSL_provider_init` after `bind_cryptopro_keybag_oids`. Registration
+ * does not fetch the cipher: the keygen fetches it later, when it runs.
+ */
 int register_cryptopro_keybag_pbe(void);
 
-/* Provider cipher dispatch table for `cryptopro-keybag-unwrap`
+/*
+ * Provider cipher dispatch table for `cryptopro-keybag-unwrap`
  * (NID resolved via OID 1.2.643.7.1.99.1.1). Decrypt-only.
  * Callbacks live in source/cryptopro/keybag.c; this declaration
  * lets ciphers/cipher.c reference the table from its cipher list
- * without seeing the per-ctx struct. */
+ * without seeing the per-ctx struct.
+ */
 extern const OSSL_DISPATCH cryptopro_keybag_unwrap_cipher_functions[];
 
 #endif /* GOST_CRYPTOPRO_H */

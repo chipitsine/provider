@@ -87,13 +87,13 @@ void gost_dec(gost_ctx *c, const byte *cipher, byte *clear, int blocks);
 void gost_enc_cfb(gost_ctx *ctx, const byte *iv, const byte *clear,
     byte *cipher, int blocks);
 
-/* Encrypt one  block */
+/* Encrypt one block */
 void gostcrypt(gost_ctx *c, const byte *in, byte *out);
-/* Decrypt one  block */
+/* Decrypt one block */
 void gostdecrypt(gost_ctx *c, const byte *in, byte *out);
-/* Encrypt one  block */
+/* Encrypt one block */
 void magmacrypt(gost_ctx *c, const byte *in, byte *out);
-/* Decrypt one  block */
+/* Decrypt one block */
 void magmadecrypt(gost_ctx *c, const byte *in, byte *out);
 /* GOST R 34.11-94 encryption transformation: out = E_key(in), one block */
 void gost_encrypt_block(const gost_ctx *c, const unsigned char *key,
@@ -104,7 +104,7 @@ int gost_mac(gost_ctx *ctx, int mac_len, const unsigned char *data,
     unsigned int data_len, unsigned char *mac);
 /*
  * Compute MAC of given length in bits from data, using non-zero 8-byte IV
- * (non-standard, for use in CryptoPro key transport only
+ * (non-standard, for use in CryptoPro key transport only)
  */
 int gost_mac_iv(gost_ctx *ctx, int mac_len, const unsigned char *iv,
     const unsigned char *data, unsigned int data_len,
@@ -114,7 +114,7 @@ void mac_block(gost_ctx *c, byte *buffer, const byte *block);
 /* Extracts MAC value from mac state buffer */
 void get_mac(byte *buffer, int nbits, byte *out);
 
-/* Implements cryptopro key meshing algorithm. Expect IV to be 8-byte size*/
+/* Implements cryptopro key meshing algorithm. Expect IV to be 8-byte size */
 void cryptopro_key_meshing(gost_ctx *ctx, unsigned char *iv);
 
 /* For tests only (tests/test_gost89.c) */
@@ -140,8 +140,8 @@ struct gost_cipher_info {
  */
 struct gost_provider_ctx_st;
 const struct gost_cipher_info *get_encryption_params_by_nid(int nid);
-const struct gost_cipher_info *get_encryption_params(struct gost_provider_ctx_st *,
-    int);
+const struct gost_cipher_info *get_encryption_params(
+    struct gost_provider_ctx_st *provctx, int nid);
 
 /**********************************************************************
  *    Sizes                                                           *

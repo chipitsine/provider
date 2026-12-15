@@ -426,9 +426,9 @@ static int keymgmt_validate(const void *keydata, int selection, int checktype)
     return GOST_KEY_validate((const GOST_KEY *)keydata, selection, checktype);
 }
 
-static int keymgmt_gen_set_template(void *ctx, void *template)
+static int keymgmt_gen_set_template(void *ctx, void *tmpl)
 {
-    return GOST_GEN_CTX_set_template((GOST_GEN_CTX *)ctx, (GOST_KEY *)template);
+    return GOST_GEN_CTX_set_template((GOST_GEN_CTX *)ctx, (GOST_KEY *)tmpl);
 }
 
 typedef void (*fptr_t)(void);

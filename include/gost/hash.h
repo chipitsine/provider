@@ -9,10 +9,6 @@
 
 #include <stddef.h>
 
-#if defined(__cplusplus)
-extern "C" {
-#endif
-
 typedef struct gost_hash_ctx_st GOST_HASH_CTX;
 
 GOST_HASH_CTX *GOST_HASH_CTX_new(void);
@@ -33,8 +29,4 @@ int GOST_HASH_CTX_final(GOST_HASH_CTX *ctx, unsigned char *out,
     size_t *outlen, size_t outsize);
 int GOST_HASH_CTX_reset(GOST_HASH_CTX *ctx);
 
-#if defined(__cplusplus)
-}
-#endif
-
-#endif
+#endif /* GOST_HASH_H */

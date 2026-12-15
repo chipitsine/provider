@@ -69,11 +69,11 @@ static const OSSL_PARAM param_group_list[][10] = {
 
 int tls_group_capabilities(OSSL_CALLBACK *cb, void *arg)
 {
-    size_t i;
-    for (i = 0; i < sizeof(param_group_list) / sizeof(param_group_list[0]); i++) {
-        if (!cb(param_group_list[i], arg)) {
+    size_t i, n = sizeof(param_group_list) / sizeof(param_group_list[0]);
+
+    for (i = 0; i < n; i++) {
+        if (!cb(param_group_list[i], arg))
             return OSSL_ERR;
-        }
     }
     return OSSL_OK;
 }
@@ -95,20 +95,23 @@ static const TLS_SIGALG_CONSTANTS gost_sigalg_constants[] = {
     { TLS_SIGALG_gostr34102012_512c, 256, TLS1_3_VERSION, TLS1_3_VERSION },
 };
 
-#define TLS_SIGALG_ENTRY(iana_name, sigalg_name, hash_name, idx)                                    \
-    {                                                                                               \
-        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_IANA_NAME, iana_name, sizeof(iana_name)), \
-        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT,                                      \
-            (unsigned int *)&gost_sigalg_constants[idx].code_point),                                \
-        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_NAME, sigalg_name, sizeof(sigalg_name)),  \
-        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_HASH_NAME, hash_name, sizeof(hash_name)), \
-        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_SECURITY_BITS,                                   \
-            (unsigned int *)&gost_sigalg_constants[idx].secbits),                                   \
-        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MIN_TLS,                                          \
-            (int *)&gost_sigalg_constants[idx].mintls),                                             \
-        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MAX_TLS,                                          \
-            (int *)&gost_sigalg_constants[idx].maxtls),                                             \
-        OSSL_PARAM_END                                                                              \
+#define TLS_SIGALG_ENTRY(iana_name, sigalg_name, hash_name, idx)     \
+    {                                                                \
+        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_IANA_NAME, \
+            iana_name, sizeof(iana_name)),                           \
+        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT,       \
+            (unsigned int *)&gost_sigalg_constants[idx].code_point), \
+        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_NAME,      \
+            sigalg_name, sizeof(sigalg_name)),                       \
+        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_HASH_NAME, \
+            hash_name, sizeof(hash_name)),                           \
+        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_SECURITY_BITS,    \
+            (unsigned int *)&gost_sigalg_constants[idx].secbits),    \
+        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MIN_TLS,           \
+            (int *)&gost_sigalg_constants[idx].mintls),              \
+        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MAX_TLS,           \
+            (int *)&gost_sigalg_constants[idx].maxtls),              \
+        OSSL_PARAM_END                                               \
     }
 
 static const OSSL_PARAM param_sigalg_list[][8] = {
@@ -125,17 +128,16 @@ static const OSSL_PARAM param_sigalg_list[][8] = {
     TLS_SIGALG_ENTRY("gostr34102012_512b", SN_id_GostR3410_2012_512,
         SN_id_GostR3411_2012_512, 5),
     TLS_SIGALG_ENTRY("gostr34102012_512c", SN_id_GostR3410_2012_512,
-        SN_id_GostR3411_2012_512, 6)
+        SN_id_GostR3411_2012_512, 6),
 };
 
 int tls_sigalg_capabilities(OSSL_CALLBACK *cb, void *arg)
 {
-    size_t i;
-    for (i = 0; i < sizeof(param_sigalg_list) / sizeof(param_sigalg_list[0]); i++) {
-        if (!cb(param_sigalg_list[i], arg)) {
-            return OSSL_ERR;
-        }
-    }
+    size_t i, n = sizeof(param_sigalg_list) / sizeof(param_sigalg_list[0]);
 
+    for (i = 0; i < n; i++) {
+        if (!cb(param_sigalg_list[i], arg))
+            return OSSL_ERR;
+    }
     return OSSL_OK;
 }

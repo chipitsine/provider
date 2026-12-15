@@ -34,8 +34,10 @@ int gost_tlstree_grasshopper_mgm(const unsigned char *in, size_t inlen,
     const unsigned char *tlsseq, size_t seqlen,
     int mode, unsigned char *out, size_t outlen);
 
-/* TLS 1.2 CTR_OMAC record IV: |iv| plus the low |ivlen| bytes of the
- * 8-byte big-endian |tlsseq| (mod 2^(8*ivlen)) */
+/*
+ * TLS 1.2 CTR_OMAC record IV: |iv| plus the low |ivlen| bytes of the
+ * 8-byte big-endian |tlsseq| (mod 2^(8*ivlen))
+ */
 void gost_tlstree_record_iv(const unsigned char *iv, size_t ivlen,
     const unsigned char *tlsseq, unsigned char *out);
 

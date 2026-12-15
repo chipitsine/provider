@@ -55,29 +55,32 @@ struct gost_key_st {
     EC_GROUP *group; /* group parameters */
     EC_POINT *pubkey; /* public key */
     BIGNUM *pkey; /* private key */
-    PROVIDER_CTX *provctx; /* provider context (needed for fetching
-                              parameters and random data for key
-                              generation) */
+    /*
+     * provider context (needed for fetching parameters and random data
+     * for key generation)
+     */
+    PROVIDER_CTX *provctx;
 };
 
 int is_gost_pkey_nid(int pkey_nid);
 GOST_KEY *GOST_KEY_new(void *provctx, int type);
-void GOST_KEY_free(GOST_KEY *);
+void GOST_KEY_free(GOST_KEY *key);
 GOST_KEY *GOST_KEY_load(const void *reference, size_t size);
-GOST_KEY *GOST_KEY_dup(const GOST_KEY *);
+GOST_KEY *GOST_KEY_dup(const GOST_KEY *key);
 GOST_KEY *GOST_KEY_dupex(const GOST_KEY *key, int selection);
-const EC_POINT *GOST_KEY_get_public(const GOST_KEY *);
-const BIGNUM *GOST_KEY_get_private(const GOST_KEY *);
-const EC_GROUP *GOST_KEY_get_group(const GOST_KEY *);
+const EC_POINT *GOST_KEY_get_public(const GOST_KEY *key);
+const BIGNUM *GOST_KEY_get_private(const GOST_KEY *key);
+const EC_GROUP *GOST_KEY_get_group(const GOST_KEY *key);
 int GOST_KEY_set_group(GOST_KEY *key, int paramset);
-int GOST_KEY_set_public_key(GOST_KEY *, const EC_POINT *);
-int GOST_KEY_set_private_key(GOST_KEY *, const BIGNUM *, int);
-int GOST_KEY_get_bits(const GOST_KEY *);
+int GOST_KEY_set_public_key(GOST_KEY *key, const EC_POINT *point);
+int GOST_KEY_set_private_key(GOST_KEY *key, const BIGNUM *priv_key,
+    int flags);
+int GOST_KEY_get_bits(const GOST_KEY *key);
 int GOST_KEY_get_digest_nid(const GOST_KEY *key);
-const char *GOST_KEY_get_digest_name(const GOST_KEY *);
-int GOST_KEY_keyexch_size(const GOST_KEY *);
-int GOST_KEY_signature_size(const GOST_KEY *);
-int GOST_KEY_match(const GOST_KEY *, const GOST_KEY *, int selection);
+const char *GOST_KEY_get_digest_name(const GOST_KEY *key);
+int GOST_KEY_keyexch_size(const GOST_KEY *key);
+int GOST_KEY_signature_size(const GOST_KEY *key);
+int GOST_KEY_match(const GOST_KEY *a, const GOST_KEY *b, int selection);
 int GOST_KEY_validate(const GOST_KEY *key, int selection, int checktype);
 GOST_KEY *GOST_KEY_from_pubkey(PROVIDER_CTX *provctx, const EVP_PKEY *pkey);
 GOST_KEY *GOST_KEY_new_ephemeral(PROVIDER_CTX *provctx, int type,
@@ -100,11 +103,11 @@ int gost_get_raw_priv_key(const GOST_KEY *key, unsigned char **out,
 
 /* Key generation context (opaque) */
 GOST_GEN_CTX *GOST_GEN_CTX_new(void *provctx, int type, int selection);
-void GOST_GEN_CTX_free(GOST_GEN_CTX *);
-int GOST_GEN_CTX_get_paramset(const GOST_GEN_CTX *);
-int GOST_GEN_CTX_set_paramset_str(GOST_GEN_CTX *, const char *);
-int GOST_GEN_CTX_set_template(GOST_GEN_CTX *ctx, const GOST_KEY *);
-GOST_KEY *GOST_GEN_CTX_generate(GOST_GEN_CTX *);
+void GOST_GEN_CTX_free(GOST_GEN_CTX *ctx);
+int GOST_GEN_CTX_get_paramset(const GOST_GEN_CTX *ctx);
+int GOST_GEN_CTX_set_paramset_str(GOST_GEN_CTX *ctx, const char *paramset);
+int GOST_GEN_CTX_set_template(GOST_GEN_CTX *ctx, const GOST_KEY *tmpl);
+GOST_KEY *GOST_GEN_CTX_generate(GOST_GEN_CTX *ctx);
 
 /**********************************************************************
  *    source/ec/derive.c: key agreement, VKO / KEG                    *
@@ -120,18 +123,22 @@ struct gost_ecdhe_ctx_st {
     unsigned char *ukm;
     size_t ukmlen;
 
-    /* CMS KeyAgreeRecipientInfo key wrap chosen by the content cipher:
+    /*
+     * CMS KeyAgreeRecipientInfo key wrap chosen by the content cipher:
      * NID_magma_kexp15/NID_kuznyechik_kexp15, or NID_undef for the
-     * CryptoPro Key Wrap (exchange/keyexch.c) */
+     * CryptoPro Key Wrap (exchange/keyexch.c)
+     */
     int kari_kexp15_nid;
 };
 
 int pkey_gost_ec_derive(GOST_ECDHE_CTX *ctx,
     unsigned char *out, size_t outsize,
     size_t *outlen);
-/* Raw (EC)DHE, no UKM required -- for TLS 1.3 GOST groups, see
+/*
+ * Raw (EC)DHE, no UKM required -- for TLS 1.3 GOST groups, see
  * derive.c for why this is not just pkey_gost_ec_derive() with
- * a default UKM plugged in. */
+ * a default UKM plugged in.
+ */
 int gost_ec_derive_raw(GOST_ECDHE_CTX *ctx,
     unsigned char *out, size_t outsize,
     size_t *outlen);

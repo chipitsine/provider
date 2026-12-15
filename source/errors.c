@@ -9,9 +9,8 @@
 #include <gost/errors.h>
 
 /*
- * Reason strings in OSSL_ITEM format — entries ordered by numeric value.
- * Returned by gost_get_reason_strings() for OSSL_FUNC_provider_get_reason_strings
- * and used by ERR_load_GOST_strings() for standalone (non-provider) loading.
+ * Reason strings in OSSL_ITEM format, ordered by numeric value.
+ * Returned by GOST_get_strings() for OSSL_FUNC_provider_get_reason_strings.
  */
 #define C(str) (void *)(str)
 static const OSSL_ITEM gost_str_reasons[] = {
@@ -20,7 +19,8 @@ static const OSSL_ITEM gost_str_reasons[] = {
     { GOST_R_CANNOT_PACK_EPHEMERAL_KEY, C("cannot pack ephemeral key") },
     { GOST_R_CIPHER_NOT_FOUND, C("cipher not found") },
     { GOST_R_ERROR_COMPUTING_SHARED_KEY, C("error computing shared key") },
-    { GOST_R_ERROR_PARSING_KEY_TRANSPORT_INFO, C("error parsing key transport info") },
+    { GOST_R_ERROR_PARSING_KEY_TRANSPORT_INFO,
+        C("error parsing key transport info") },
     { GOST_R_ERROR_POINT_MUL, C("error point mul") },
     { GOST_R_INCOMPATIBLE_PEER_KEY, C("incompatible peer key") },
     { GOST_R_INVALID_CIPHER_PARAMS, C("invalid cipher params") },
@@ -38,7 +38,8 @@ static const OSSL_ITEM gost_str_reasons[] = {
     { GOST_R_NO_PEER_KEY, C("no peer key") },
     { GOST_R_RNG_ERROR, C("rng error") },
     { GOST_R_SIGNATURE_MISMATCH, C("signature mismatch") },
-    { GOST_R_SIGNATURE_PARTS_GREATER_THAN_Q, C("signature parts greater than q") },
+    { GOST_R_SIGNATURE_PARTS_GREATER_THAN_Q,
+        C("signature parts greater than q") },
     { GOST_R_UKM_NOT_SET, C("ukm not set") },
     { GOST_R_BAD_ORDER, C("bad order") },
     { GOST_R_BAD_MAC, C("bad mac") },
@@ -55,7 +56,7 @@ static const OSSL_ITEM gost_str_reasons[] = {
 
 const OSSL_ITEM *GOST_get_strings(void *provctx)
 {
-    (void)provctx; /* mark as unused */
+    (void)provctx;
     return gost_str_reasons;
 }
 

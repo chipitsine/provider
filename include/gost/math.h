@@ -17,8 +17,10 @@
 #include <stdint.h>
 #include <string.h>
 
-/* Largest block size (in bytes) the generic gf_mul() below is sized
- * for (128-bit Kuznyechik block). Currently unused -- see below. */
+/*
+ * Largest block size (in bytes) the generic gf_mul() below is sized
+ * for (128-bit Kuznyechik block). Currently unused -- see below.
+ */
 #define GOST_GF_MAX_BLOCK 16
 
 /*

@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef HEADER_GOSTERR_H
-#define HEADER_GOSTERR_H
+#ifndef GOST_ERRORS_H
+#define GOST_ERRORS_H
 
 #include <stdint.h>
 #include <openssl/core.h>
@@ -114,4 +114,4 @@ const OSSL_ITEM *GOST_get_strings(void *provctx);
 int GOST_err_attach(const OSSL_CORE_HANDLE *handle, const OSSL_DISPATCH *in);
 void GOST_err_detach(const OSSL_CORE_HANDLE *handle);
 
-#endif
+#endif /* GOST_ERRORS_H */

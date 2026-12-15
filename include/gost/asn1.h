@@ -43,29 +43,34 @@ typedef struct {
 
 DECLARE_ASN1_FUNCTIONS(GOST_KEY_TRANSPORT)
 
-typedef struct { /* FIXME incomplete */
+/* FIXME incomplete */
+typedef struct {
     GOST_KEY_TRANSPORT *gkt;
 } GOST_CLIENT_KEY_EXCHANGE_PARAMS;
 
-/*   PSKeyTransport ::= SEQUENCE {
-       PSEXP OCTET STRING,
-       ephemeralPublicKey SubjectPublicKeyInfo
-   }
-   SubjectPublicKeyInfo ::= SEQUENCE {
-       algorithm AlgorithmIdentifier,
-       subjectPublicKey BITSTRING
-   }
-   AlgorithmIdentifier ::= SEQUENCE {
-       algorithm OBJECT IDENTIFIER,
-       parameters ANY OPTIONAL
-   }*/
+/*-
+ * PSKeyTransport ::= SEQUENCE {
+ *     PSEXP OCTET STRING,
+ *     ephemeralPublicKey SubjectPublicKeyInfo
+ * }
+ * SubjectPublicKeyInfo ::= SEQUENCE {
+ *     algorithm AlgorithmIdentifier,
+ *     subjectPublicKey BITSTRING
+ * }
+ * AlgorithmIdentifier ::= SEQUENCE {
+ *     algorithm OBJECT IDENTIFIER,
+ *     parameters ANY OPTIONAL
+ * }
+ */
 typedef struct PSKeyTransport_st {
     ASN1_OCTET_STRING *psexp;
     X509_PUBKEY *ephem_key;
-    ASN1_OCTET_STRING *ukm; /* optional: carries the sender's UKM/KEG seed
-                             * for CMS use (draft-smyshlyaev-tls12-gost-suites
-                             * defines PSKeyTransport without it, since TLS
-                             * carries the UKM elsewhere) */
+    /*
+     * optional: carries the sender's UKM/KEG seed for CMS use
+     * (draft-smyshlyaev-tls12-gost-suites defines PSKeyTransport without
+     * it, since TLS carries the UKM elsewhere)
+     */
+    ASN1_OCTET_STRING *ukm;
 } PSKeyTransport_gost;
 
 DECLARE_ASN1_FUNCTIONS(PSKeyTransport_gost)
@@ -74,7 +79,7 @@ DECLARE_ASN1_FUNCTIONS(PSKeyTransport_gost)
  * RFC 4357 section 11.2 / TK26CMS section 6.1 (methodical recommendations,
  * cryptopro.ru) -- KeyWrapAlgorithm parameter for
  * id-Gost28147-89-CryptoPro-KeyWrap / id-Gost28147-89-None-KeyWrap, used by
- * CMS KeyAgreeRecipientInfo (Р 50.1.112-2016 section 6).
+ * CMS KeyAgreeRecipientInfo (R 50.1.112-2016 section 6).
  * "ukm" is defined here for completeness with the RFC text,
  * but per TK26CMS Appendix A it MUST be absent at this level for the
  * KeyAgreeRecipientInfo use case -- the wire-level ukm lives on
@@ -103,9 +108,10 @@ DECLARE_ASN1_FUNCTIONS(GOST28147_KEYWRAP_PARAMS)
  * GOST_KEY_INFO above.
  *
  *   Gost28147-89-EncryptedKey ::= SEQUENCE {
- *       encryptedKey Gost28147-89-Key,               -- OCTET STRING(32)
- *       maskKey      [0] IMPLICIT Gost28147-89-Key OPTIONAL, -- OCTET STRING(32)
- *       macKey       Gost28147-89-MAC }              -- OCTET STRING(4)
+ *       encryptedKey Gost28147-89-Key,           -- OCTET STRING(32)
+ *       maskKey      [0] IMPLICIT Gost28147-89-Key OPTIONAL,
+ *                                                -- OCTET STRING(32)
+ *       macKey       Gost28147-89-MAC }          -- OCTET STRING(4)
  */
 typedef struct {
     ASN1_OCTET_STRING *encrypted_key;
@@ -118,7 +124,7 @@ DECLARE_ASN1_FUNCTIONS(GOST28147_ENCRYPTED_KEY)
 /*
  * Hacks to shorten symbols to 31 characters or less, or OpenVMS. This mimics
  * what's done in symhacks.h, but since this is a very local header file, I
- * prefered to put this hack directly here. -- Richard Levitte
+ * preferred to put this hack directly here. -- Richard Levitte
  */
 #ifdef OPENSSL_SYS_VMS
 #undef GOST_CLIENT_KEY_EXCHANGE_PARAMS_it
@@ -133,6 +139,7 @@ DECLARE_ASN1_FUNCTIONS(GOST28147_ENCRYPTED_KEY)
 #define i2d_GOST_CLIENT_KEY_EXCHANGE_PARAMS i2d_GOST_CLIENT_KEY_EXC_PARAMS
 #endif /* End of hack */
 DECLARE_ASN1_FUNCTIONS(GOST_CLIENT_KEY_EXCHANGE_PARAMS)
+
 typedef struct {
     ASN1_OCTET_STRING *iv;
     ASN1_OBJECT *enc_param_set;
