@@ -1,0 +1,42 @@
+name: Coverity
+
+on:
+  schedule:
+  - cron: "0 0 * * *"
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    if: ${{ github.repository_owner == 'gost-engine' || github.event_name == 'workflow_dispatch' }}
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+           submodules: true
+
+    - name: Download Coverity build tool
+      run: |
+        wget -c -N https://scan.coverity.com/download/linux64 --post-data "token=${{ secrets.COVERITY_SCAN_TOKEN }}&project=gost-provider" -O coverity_tool.tar.gz
+        mkdir coverity_tool
+        tar xzf coverity_tool.tar.gz --strip 1 -C coverity_tool
+
+    - run: |
+        sudo apt-get update
+        sudo apt install -y clang libtest2-suite-perl tcl
+
+    - run: |
+        PREFIX=~/opt .github/build-openssl.sh
+        export PATH=`pwd`/coverity_tool/bin:$PATH
+        cmake -DOPENSSL_ROOT_DIR=~/opt .
+        cov-build --dir cov-int make
+                
+    - name: Submit build result to Coverity Scan
+      run: |
+        tar czvf cov.tar.gz cov-int
+        curl --form token=${{ secrets.COVERITY_SCAN_TOKEN }} \
+          --form email=chipitsine@gmail.com \
+          --form file=@cov.tar.gz \
+          --form version="Commit $GITHUB_SHA" \
+          --form description="Build submitted via CI" \
+          https://scan.coverity.com/builds?project=gost-provider
