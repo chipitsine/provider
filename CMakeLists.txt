@@ -625,6 +625,15 @@ add_test(NAME x509-pkcs10-with-provider COMMAND test_x509_pkcs10)
 set_tests_properties(x509-pkcs10-with-provider
   PROPERTIES ENVIRONMENT "${TEST_ENVIRONMENT_PROVIDER}")
 
+# Encrypted PKCS#8 (PEM, PBES2) of GOST keys with GOST ciphers and
+# aes-256-cbc: the encoder fetches the cipher in the provider's child
+# library context (source/provider.c).
+add_executable(test_pem_encrypt tests/test_pem_encrypt.c)
+target_link_libraries(test_pem_encrypt OpenSSL::Crypto)
+add_test(NAME pem-encrypt-with-provider COMMAND test_pem_encrypt)
+set_tests_properties(pem-encrypt-with-provider
+  PROPERTIES ENVIRONMENT "${TEST_ENVIRONMENT_PROVIDER}")
+
 # Live TLS 1.3 handshakes with the GOST MGM suites (Р 1323565.1.030).
 add_executable(test_tls13handshake tests/test_tls13handshake.c)
 target_link_libraries(test_tls13handshake OpenSSL::Crypto OpenSSL::SSL)

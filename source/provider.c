@@ -313,7 +313,17 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
      */
     (void)GOST_err_attach(handle, in);
 
-    ctx->libctx = OSSL_LIB_CTX_new_from_dispatch(handle, in);
+    /*
+     * Child library context (OSSL_LIB_CTX(3)): it mirrors the providers
+     * of the application's context, this provider included (the same
+     * instance, not a new copy). Algorithms the application chooses are
+     * fetched here: the cipher that encrypts a private key (encoder.c),
+     * with PBKDF2/HMAC of PBES2. The application's provider set and
+     * properties apply; nothing is loaded behind its back. Fetch nothing
+     * in it during this init: while the application's context is still
+     * empty, a fetch would load the fallback "default" into it.
+     */
+    ctx->libctx = OSSL_LIB_CTX_new_child(handle, in);
     if (ctx->libctx == NULL) {
         GOST_err_detach(handle);
         OPENSSL_free(ctx);

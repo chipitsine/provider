@@ -135,6 +135,15 @@ static int encoder_set_ctx_params(void *vctx, const OSSL_PARAM params[])
         EVP_CIPHER_free(ctx->cipher);
         ctx->cipher = NULL;
         if (ciphername != NULL && ciphername[0] != '\0') {
+            /*
+             * The application's choice: fetched in the child library
+             * context (provider.c), so it may come from any provider the
+             * application loaded, e.g. aes-256-cbc from "default".
+             * The properties are for the cipher only
+             * (OSSL_ENCODER_CTX_set_cipher(3)): PBKDF2 and its PRF are
+             * fetched without them, as OpenSSL's own encoder does
+             * (key2any, PKCS8_encrypt_ex(..., NULL)).
+             */
             ctx->cipher = EVP_CIPHER_fetch(ctx->provctx->libctx, ciphername, props);
             if (ctx->cipher == NULL)
                 return OSSL_ERR;
