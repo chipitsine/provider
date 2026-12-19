@@ -23,9 +23,36 @@ jobs:
                     - compiler: clang
                       arch: arm64
                       os: ubuntu-24.04-arm
-        name: ${{ matrix.compiler }} (${{ matrix.arch }})
+                    - compiler: gcc
+                      arch: amd64
+                      os: ubuntu-latest
+                      sanitizer: asan
+                      cflags: -fsanitize=address -fno-omit-frame-pointer -g
+                      ldflags: -fsanitize=address
+                    - compiler: clang
+                      arch: amd64
+                      os: ubuntu-latest
+                      sanitizer: asan
+                      cflags: -fsanitize=address -fno-omit-frame-pointer -g
+                      ldflags: -fsanitize=address
+                    - compiler: gcc
+                      arch: amd64
+                      os: ubuntu-latest
+                      sanitizer: ubsan
+                      cflags: -fsanitize=undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -g
+                      ldflags: -fsanitize=undefined
+                    - compiler: clang
+                      arch: amd64
+                      os: ubuntu-latest
+                      sanitizer: ubsan
+                      cflags: -fsanitize=undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -g
+                      ldflags: -fsanitize=undefined
+        name: ${{ matrix.compiler }} (${{ matrix.arch }}${{ matrix.sanitizer && format(', {0}', matrix.sanitizer) || '' }})
         env:
             CC: ${{ matrix.compiler }}
+            CFLAGS: ${{ matrix.cflags }}
+            LDFLAGS: ${{ matrix.ldflags }}
+            UBSAN_OPTIONS: ${{ matrix.sanitizer == 'ubsan' && 'print_stacktrace=1:halt_on_error=1' || '' }}
         steps:
             - uses: actions/checkout@v5
 
