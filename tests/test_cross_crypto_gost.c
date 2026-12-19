@@ -192,10 +192,15 @@ static void java_stop(void)
     char line[256];
 
     if (g_java.to_child != NULL) {
-        fprintf(g_java.to_child, "QUIT\n");
-        fflush(g_java.to_child);
-        if (g_java.from_child != NULL)
-            (void)fgets(line, sizeof(line), g_java.from_child);
+        if (fprintf(g_java.to_child, "QUIT\n") < 0
+            || fflush(g_java.to_child) != 0)
+            die("failed to send QUIT to CrossCryptoGost");
+        if (g_java.from_child == NULL
+            || fgets(line, sizeof(line), g_java.from_child) == NULL)
+            die("failed to read QUIT response from CrossCryptoGost");
+        line[strcspn(line, "\r\n")] = '\0';
+        if (strcmp(line, "OK") != 0)
+            die("unexpected QUIT response from CrossCryptoGost: %s", line);
         fclose(g_java.to_child);
         g_java.to_child = NULL;
     }
