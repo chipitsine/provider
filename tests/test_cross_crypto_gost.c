@@ -1351,9 +1351,8 @@ static void test_kexp15_kdf_pbkdf2(void)
         hkin = hex_alloc(kin, sizeof(kin));
         for (i = 0; i < sizeof(kdf_cases) / sizeof(kdf_cases[0]); i++) {
             size_t outlen = (size_t)(kdf_cases[i].count * kdf_cases[i].keylen);
-            EVP_KDF *kdf = EVP_KDF_fetch(NULL, "kdf-tree-gostr3411-2012-256",
-                                         "provider=gost");
-            EVP_KDF_CTX *kctx = kdf ? EVP_KDF_CTX_new(kdf) : NULL;
+            EVP_KDF *kdf;
+            EVP_KDF_CTX *kctx;
             int derived;
             OSSL_PARAM params[4];
             char *hlbl = hex_alloc((const unsigned char *)kdf_cases[i].lbl,
@@ -1361,8 +1360,14 @@ static void test_kexp15_kdf_pbkdf2(void)
             char *hseed = hex_alloc((const unsigned char *)kdf_cases[i].seed,
                                     kdf_cases[i].seed_len);
 
+            ERR_clear_error();
+            kdf = EVP_KDF_fetch(NULL, "kdf-tree-gostr3411-2012-256",
+                                "provider=gost");
+            kctx = kdf ? EVP_KDF_CTX_new(kdf) : NULL;
             EVP_KDF_free(kdf);
-            snprintf(label, sizeof(label), "kdf_tree case=%zu", i);
+            snprintf(label, sizeof(label),
+                     "kdf_tree case=%zu (seed=%zu bytes, output=%zu bytes)",
+                     i, kdf_cases[i].seed_len, outlen);
             params[0] = OSSL_PARAM_construct_octet_string(
                 OSSL_KDF_PARAM_KEY, kin, sizeof(kin));
             params[1] = OSSL_PARAM_construct_octet_string(
@@ -1375,6 +1380,14 @@ static void test_kexp15_kdf_pbkdf2(void)
             derived = kctx != NULL
                       && EVP_KDF_derive(kctx, oout, outlen, params) > 0;
             check_cond(label, derived);
+            if (!derived) {
+                fprintf(stderr, "  OpenSSL %s failed\n", kctx != NULL
+                        ? "EVP_KDF_derive" : "KDF fetch or context creation");
+                if (ERR_peek_error() != 0)
+                    ERR_print_errors_fp(stderr);
+                else
+                    fprintf(stderr, "  OpenSSL error queue is empty\n");
+            }
             EVP_KDF_CTX_free(kctx);
 
             java_call(resp, sizeof(resp), "KDF_TREE %s %s %s %d %d",
