@@ -1354,6 +1354,7 @@ static void test_kexp15_kdf_pbkdf2(void)
             EVP_KDF *kdf = EVP_KDF_fetch(NULL, "kdf-tree-gostr3411-2012-256",
                                          "provider=gost");
             EVP_KDF_CTX *kctx = kdf ? EVP_KDF_CTX_new(kdf) : NULL;
+            int derived;
             OSSL_PARAM params[4];
             char *hlbl = hex_alloc((const unsigned char *)kdf_cases[i].lbl,
                                    kdf_cases[i].lbl_len);
@@ -1371,14 +1372,16 @@ static void test_kexp15_kdf_pbkdf2(void)
                 OSSL_KDF_PARAM_SEED, (void *)kdf_cases[i].seed,
                 kdf_cases[i].seed_len);
             params[3] = OSSL_PARAM_construct_end();
-            check_cond(label, kctx != NULL
-                              && EVP_KDF_derive(kctx, oout, outlen, params) > 0);
+            derived = kctx != NULL
+                      && EVP_KDF_derive(kctx, oout, outlen, params) > 0;
+            check_cond(label, derived);
             EVP_KDF_CTX_free(kctx);
 
             java_call(resp, sizeof(resp), "KDF_TREE %s %s %s %d %d",
                       hkin, hlbl, hseed, kdf_cases[i].count,
                       kdf_cases[i].keylen);
-            if (java_expect_bytes(jout, sizeof(jout), &jlen, label, resp))
+            if (java_expect_bytes(jout, sizeof(jout), &jlen, label, resp)
+                && derived)
                 check_eq(label, oout, outlen, jout, jlen);
             free(hlbl);
             free(hseed);
