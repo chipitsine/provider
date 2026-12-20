@@ -78,7 +78,9 @@ const OSSL_ITEM *GOST_get_strings(void *provctx)
  * The lock lives as long as the module: it is created once per load and
  * freed by GOST_err_cleanup(), which the module destructor calls
  * (source/provider.c), so that it does not leak when the core unloads the
- * module after the last library context using it is freed.
+ * module after the last library context using it is freed. At process
+ * exit the destructor runs before the instances are torn down; the last
+ * GOST_err_detach() frees the lock then.
  *
  * TODO: refactor to the canonical form, as in pkcs11-provider: pass the
  * provider context to every error call and take the handle from it, so
@@ -90,15 +92,20 @@ static OSSL_FUNC_core_new_error_fn *c_new_error = NULL;
 static OSSL_FUNC_core_set_error_debug_fn *c_set_error_debug = NULL;
 static OSSL_FUNC_core_vset_error_fn *c_vset_error = NULL;
 
-static const OSSL_CORE_HANDLE *instances[GOST_ERR_MAX_INSTANCES];
-static CRYPTO_RWLOCK *instances_lock = NULL;
-static CRYPTO_ONCE instances_once = CRYPTO_ONCE_STATIC_INIT;
-static int instances_lock_ok = 0;
+/* The live instances, and the lock that guards the list */
+static struct {
+    const OSSL_CORE_HANDLE *handles[GOST_ERR_MAX_INSTANCES];
+    CRYPTO_RWLOCK *lock;
+    CRYPTO_ONCE once; /* creates the lock */
+    int lock_ok;
+    /* Set by GOST_err_cleanup() when it ran with live instances */
+    int lock_orphaned;
+} instances = { .once = CRYPTO_ONCE_STATIC_INIT };
 
 static void instances_lock_init(void)
 {
-    instances_lock = CRYPTO_THREAD_lock_new();
-    instances_lock_ok = instances_lock != NULL;
+    instances.lock = CRYPTO_THREAD_lock_new();
+    instances.lock_ok = instances.lock != NULL;
 }
 
 int GOST_err_attach(const OSSL_CORE_HANDLE *handle, const OSSL_DISPATCH *in)
@@ -124,56 +131,73 @@ int GOST_err_attach(const OSSL_CORE_HANDLE *handle, const OSSL_DISPATCH *in)
         || c_vset_error == NULL)
         return OSSL_ERR;
 
-    if (!CRYPTO_THREAD_run_once(&instances_once, instances_lock_init)
-        || !instances_lock_ok
-        || !CRYPTO_THREAD_write_lock(instances_lock))
+    if (!CRYPTO_THREAD_run_once(&instances.once, instances_lock_init)
+        || !instances.lock_ok
+        || !CRYPTO_THREAD_write_lock(instances.lock))
         return OSSL_ERR;
     for (i = 0; i < GOST_ERR_MAX_INSTANCES; i++) {
-        if (instances[i] == NULL) {
-            instances[i] = handle;
+        if (instances.handles[i] == NULL) {
+            instances.handles[i] = handle;
             ret = OSSL_OK;
             break;
         }
     }
-    CRYPTO_THREAD_unlock(instances_lock);
+    CRYPTO_THREAD_unlock(instances.lock);
     return ret;
 }
 
 void GOST_err_detach(const OSSL_CORE_HANDLE *handle)
 {
-    int i;
+    int i, live = 0;
 
-    if (!instances_lock_ok || !CRYPTO_THREAD_write_lock(instances_lock))
+    if (!instances.lock_ok || !CRYPTO_THREAD_write_lock(instances.lock))
         return;
     for (i = 0; i < GOST_ERR_MAX_INSTANCES; i++) {
-        if (instances[i] == handle)
-            instances[i] = NULL;
+        if (instances.handles[i] == handle)
+            instances.handles[i] = NULL;
+        live |= instances.handles[i] != NULL;
     }
-    CRYPTO_THREAD_unlock(instances_lock);
+    /*
+     * The module destructor has already run and left the lock to us (see
+     * GOST_err_cleanup()): the last instance frees it, since the core may
+     * unload the module right after this teardown, losing the only
+     * reference to the lock.
+     */
+    if (live || !instances.lock_orphaned) {
+        CRYPTO_THREAD_unlock(instances.lock);
+        return;
+    }
+    instances.lock_ok = 0;
+    CRYPTO_THREAD_unlock(instances.lock);
+    CRYPTO_THREAD_lock_free(instances.lock);
+    instances.lock = NULL;
 }
 
 /*
  * When the module is unloaded, the core has torn every instance down, and
- * the lock is freed. At process exit instances may still be live (libcrypto
- * tears them down in its own destructor, which runs after this module's)
- * and other threads may still report errors: the lock is then left for the
- * OS to reclaim, and stays reachable through instances_lock.
+ * the lock is freed. At process exit instances may still be live: libcrypto
+ * tears them down in its own destructor, which runs after this module's,
+ * and then unloads the module, so that instances.lock no longer refers to
+ * the lock (a direct leak under LeakSanitizer). The lock is then left to
+ * GOST_err_detach() of the last instance.
  */
 void GOST_err_cleanup(void)
 {
     int i, live = 0;
 
-    if (!instances_lock_ok || !CRYPTO_THREAD_write_lock(instances_lock))
+    if (!instances.lock_ok || !CRYPTO_THREAD_write_lock(instances.lock))
         return;
     for (i = 0; i < GOST_ERR_MAX_INSTANCES && !live; i++)
-        live = instances[i] != NULL;
+        live = instances.handles[i] != NULL;
     if (!live)
-        instances_lock_ok = 0;
-    CRYPTO_THREAD_unlock(instances_lock);
+        instances.lock_ok = 0;
+    else
+        instances.lock_orphaned = 1;
+    CRYPTO_THREAD_unlock(instances.lock);
     if (live)
         return;
-    CRYPTO_THREAD_lock_free(instances_lock);
-    instances_lock = NULL;
+    CRYPTO_THREAD_lock_free(instances.lock);
+    instances.lock = NULL;
 }
 
 /* core_vset_error() takes a va_list; there is no format here */
@@ -193,11 +217,11 @@ static int raise_via_core(const char *file, int line, const char *func,
     const OSSL_CORE_HANDLE *handle = NULL;
     int i;
 
-    if (!instances_lock_ok || !CRYPTO_THREAD_read_lock(instances_lock))
+    if (!instances.lock_ok || !CRYPTO_THREAD_read_lock(instances.lock))
         return 0;
     /* The most recently attached live instance */
     for (i = GOST_ERR_MAX_INSTANCES - 1; i >= 0 && handle == NULL; i--)
-        handle = instances[i];
+        handle = instances.handles[i];
     if (handle != NULL) {
         c_new_error(handle);
         c_set_error_debug(handle, file, line, func);
@@ -206,7 +230,7 @@ static int raise_via_core(const char *file, int line, const char *func,
         else
             core_set_error(handle, reason, NULL);
     }
-    CRYPTO_THREAD_unlock(instances_lock);
+    CRYPTO_THREAD_unlock(instances.lock);
     return handle != NULL;
 }
 

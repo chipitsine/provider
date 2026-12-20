@@ -1004,7 +1004,8 @@ static int do_synthetic_test(const struct hash_testvec *tv)
     return 0;
 }
 
-static void warn_if_untested(const EVP_MD *dgst, void *provider)
+/* The callback type of EVP_MD_do_all_provided(): EVP_MD *, not const */
+static void warn_if_untested(EVP_MD *dgst, void *provider)
 {
     const struct hash_testvec *tv;
 
@@ -1024,9 +1025,7 @@ static void warn_all_untested(void)
         OSSL_PROVIDER *prov;
 
         T(prov = OSSL_PROVIDER_load(NULL, "gost"));
-        EVP_MD_do_all_provided(NULL,
-                               (void (*)(EVP_MD *, void *))warn_if_untested,
-                               prov);
+        EVP_MD_do_all_provided(NULL, warn_if_untested, prov);
 
         OSSL_PROVIDER_unload(prov);
     }

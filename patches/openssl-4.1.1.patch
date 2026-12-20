@@ -75,6 +75,23 @@ index 4d7e5f6..c1f0c36 100644
 +    X509_ALGOR_free(tmp);
 +    return ret;
 +}
+diff --git a/crypto/bio/ossl_core_bio.c b/crypto/bio/ossl_core_bio.c
+index 79fb54a..acec2c0 100644
+--- a/crypto/bio/ossl_core_bio.c
++++ b/crypto/bio/ossl_core_bio.c
+@@ -111,9 +111,10 @@ int ossl_core_bio_puts(OSSL_CORE_BIO *cb, const char *buf)
+     return BIO_puts(cb->bio, buf);
+ }
+ 
+-long ossl_core_bio_ctrl(OSSL_CORE_BIO *cb, int cmd, long larg, void *parg)
++/* The type of OSSL_FUNC_BIO_CTRL in the core dispatch table returns int */
++int ossl_core_bio_ctrl(OSSL_CORE_BIO *cb, int cmd, long larg, void *parg)
+ {
+-    return BIO_ctrl(cb->bio, cmd, larg, parg);
++    return (int)BIO_ctrl(cb->bio, cmd, larg, parg);
+ }
+ 
+ int ossl_core_bio_vprintf(OSSL_CORE_BIO *cb, const char *format, va_list args)
 diff --git a/crypto/cms/build.info b/crypto/cms/build.info
 index 9ff76c8..2f7a8ef 100644
 --- a/crypto/cms/build.info
@@ -1377,6 +1394,19 @@ index 7bc9c4d..f8f4f96 100644
 +int ossl_obj_sn2nid_builtin(const char *s);
  
  #endif /* !defined(OSSL_CRYPTO_OBJECTS_H) */
+diff --git a/include/internal/bio.h b/include/internal/bio.h
+index bec4242..9eb5441 100644
+--- a/include/internal/bio.h
++++ b/include/internal/bio.h
+@@ -100,7 +100,7 @@ int ossl_core_bio_write_ex(OSSL_CORE_BIO *cb, const void *data, size_t dlen,
+     size_t *written);
+ int ossl_core_bio_gets(OSSL_CORE_BIO *cb, char *buf, int size);
+ int ossl_core_bio_puts(OSSL_CORE_BIO *cb, const char *buf);
+-long ossl_core_bio_ctrl(OSSL_CORE_BIO *cb, int cmd, long larg, void *parg);
++int ossl_core_bio_ctrl(OSSL_CORE_BIO *cb, int cmd, long larg, void *parg);
+ int ossl_core_bio_up_ref(OSSL_CORE_BIO *cb);
+ int ossl_core_bio_free(OSSL_CORE_BIO *cb);
+ int ossl_core_bio_vprintf(OSSL_CORE_BIO *cb, const char *format, va_list args);
 diff --git a/include/internal/tlssigalgs.h b/include/internal/tlssigalgs.h
 index f5aea80..768c3a3 100644
 --- a/include/internal/tlssigalgs.h
@@ -1465,6 +1495,94 @@ index 58b290e..ff6e9e2 100644
  /*
   * Macros to get the version in easily digested string form, both the short
   * "MAJOR.MINOR.PATCH" variant (where MAJOR, MINOR and PATCH are replaced
+diff --git a/include/openssl/pem.h b/include/openssl/pem.h
+index 115c8f2..894cad1 100644
+--- a/include/openssl/pem.h
++++ b/include/openssl/pem.h
+@@ -139,11 +139,15 @@ extern "C" {
+         return ret;                                                         \
+     }
+ 
+-#define IMPLEMENT_PEM_write_fp(name, type, str, asn1)              \
+-    PEM_write_fnsig(name, type, FILE, write)                       \
+-    {                                                              \
+-        return PEM_ASN1_write((i2d_of_void *)i2d_##asn1, str, out, \
+-            x, NULL, NULL, 0, NULL, NULL);                         \
++#define IMPLEMENT_PEM_write_fp(name, type, str, asn1)                \
++    static int pem_i2d_fp_##name(const void *x, unsigned char **out) \
++    {                                                                \
++        return i2d_##asn1((const type *)x, out);                     \
++    }                                                                \
++    PEM_write_fnsig(name, type, FILE, write)                         \
++    {                                                                \
++        return PEM_ASN1_write(pem_i2d_fp_##name, str, out,           \
++            x, NULL, NULL, 0, NULL, NULL);                           \
+     }
+ 
+ #ifndef OPENSSL_NO_DEPRECATED_3_0
+@@ -151,11 +155,15 @@ extern "C" {
+     IMPLEMENT_PEM_write_fp(name, type, str, asn1)
+ #endif
+ 
+-#define IMPLEMENT_PEM_write_cb_fp(name, type, str, asn1)           \
+-    PEM_write_cb_fnsig(name, type, FILE, write)                    \
+-    {                                                              \
+-        return PEM_ASN1_write((i2d_of_void *)i2d_##asn1, str, out, \
+-            x, enc, kstr, klen, cb, u);                            \
++#define IMPLEMENT_PEM_write_cb_fp(name, type, str, asn1)                \
++    static int pem_i2d_cb_fp_##name(const void *x, unsigned char **out) \
++    {                                                                   \
++        return i2d_##asn1((const type *)x, out);                        \
++    }                                                                   \
++    PEM_write_cb_fnsig(name, type, FILE, write)                         \
++    {                                                                   \
++        return PEM_ASN1_write(pem_i2d_cb_fp_##name, str, out,           \
++            x, enc, kstr, klen, cb, u);                                 \
+     }
+ 
+ #ifndef OPENSSL_NO_DEPRECATED_3_0
+@@ -184,11 +192,15 @@ extern "C" {
+         return ret;                                     \
+     }
+ 
+-#define IMPLEMENT_PEM_write_bio(name, type, str, asn1)                 \
+-    PEM_write_fnsig(name, type, BIO, write_bio)                        \
+-    {                                                                  \
+-        return PEM_ASN1_write_bio((i2d_of_void *)i2d_##asn1, str, out, \
+-            x, NULL, NULL, 0, NULL, NULL);                             \
++#define IMPLEMENT_PEM_write_bio(name, type, str, asn1)                \
++    static int pem_i2d_bio_##name(const void *x, unsigned char **out) \
++    {                                                                 \
++        return i2d_##asn1((const type *)x, out);                      \
++    }                                                                 \
++    PEM_write_fnsig(name, type, BIO, write_bio)                       \
++    {                                                                 \
++        return PEM_ASN1_write_bio(pem_i2d_bio_##name, str, out,       \
++            x, NULL, NULL, 0, NULL, NULL);                            \
+     }
+ 
+ #ifndef OPENSSL_NO_DEPRECATED_3_0
+@@ -196,11 +208,15 @@ extern "C" {
+     IMPLEMENT_PEM_write_bio(name, type, str, asn1)
+ #endif
+ 
+-#define IMPLEMENT_PEM_write_cb_bio(name, type, str, asn1)              \
+-    PEM_write_cb_fnsig(name, type, BIO, write_bio)                     \
+-    {                                                                  \
+-        return PEM_ASN1_write_bio((i2d_of_void *)i2d_##asn1, str, out, \
+-            x, enc, kstr, klen, cb, u);                                \
++#define IMPLEMENT_PEM_write_cb_bio(name, type, str, asn1)                \
++    static int pem_i2d_cb_bio_##name(const void *x, unsigned char **out) \
++    {                                                                    \
++        return i2d_##asn1((const type *)x, out);                         \
++    }                                                                    \
++    PEM_write_cb_fnsig(name, type, BIO, write_bio)                       \
++    {                                                                    \
++        return PEM_ASN1_write_bio(pem_i2d_cb_bio_##name, str, out,       \
++            x, enc, kstr, klen, cb, u);                                  \
+     }
+ 
+ #ifndef OPENSSL_NO_DEPRECATED_3_0
 diff --git a/include/openssl/tls1.h b/include/openssl/tls1.h
 index f43dedc..4756b35 100644
 --- a/include/openssl/tls1.h

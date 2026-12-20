@@ -41,8 +41,8 @@ void keyDiversifyCryptoPro(gost_ctx *ctx, const unsigned char *inputKey,
         /* Compute IV S */
         for (j = 0, mask = 1; j < 8; j++, mask <<= 1) {
             u4 k;
-            k = ((u4) outputKey[4 * j]) | (outputKey[4 * j + 1] << 8) |
-                (outputKey[4 * j + 2] << 16) | (outputKey[4 * j + 3] << 24);
+            k = ((u4) outputKey[4 * j]) | ((u4) outputKey[4 * j + 1] << 8) |
+                ((u4) outputKey[4 * j + 2] << 16) | ((u4) outputKey[4 * j + 3] << 24);
             if (mask & ukm[i]) {
                 s1 += k;
             } else {

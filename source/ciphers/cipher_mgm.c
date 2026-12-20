@@ -818,10 +818,7 @@ static int magma_mgm_final(void *vctx,
 static void grasshopper_mgm_block(gost_grasshopper_cipher_ctx *ks,
                                   const unsigned char *in, unsigned char *out)
 {
-    grasshopper_encrypt_block(&ks->encrypt_round_keys,
-                              (grasshopper_w128_t *)(const void *)in,
-                              (grasshopper_w128_t *)(void *)out,
-                              &ks->buffer);
+    grasshopper_encrypt_block(&ks->encrypt_round_keys, in, out, &ks->buffer);
 }
 
 static int grasshopper_mgm_setiv(GOST_MGM_CTX *e, const unsigned char *iv, size_t ivlen)
@@ -1080,10 +1077,7 @@ static int grasshopper_mgm_start(GOST_CIPHER_CTX *ctx)
     }
 
     active_key = gost_mgm_active_key(ctx);
-    grasshopper_copy128(&ctx->ks.grasshopper.key.k.k[0],
-                        (const grasshopper_w128_t *)(const void *)active_key);
-    grasshopper_copy128(&ctx->ks.grasshopper.key.k.k[1],
-                        (const grasshopper_w128_t *)(const void *)(active_key + GRASSHOPPER_BLOCK_SIZE));
+    memcpy(ctx->ks.grasshopper.key.k.b, active_key, sizeof(ctx->ks.grasshopper.key.k.b));
     grasshopper_set_encrypt_key(&ctx->ks.grasshopper.encrypt_round_keys,
                                 &ctx->ks.grasshopper.key);
 

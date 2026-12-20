@@ -434,7 +434,7 @@ static int test_cms_envelopeddata_roundtrip(void)
  * digestAlgorithm is {id-tc26-gost3411-2012-*, NULL} and signatureAlgorithm
  * is the public key algorithm {id-tc26-gost3410-2012-*, NULL}, not the
  * signwithdigest OID used in certificates. The provider supplies it as the
- * "cms-signature-algorithm-id" key parameter (patches/openssl-4.0.3.patch).
+ * "cms-signature-algorithm-id" key parameter (patches/openssl-*.patch).
  */
 static int check_tk26_algs(const char *what, const X509_ALGOR *dig,
                            const X509_ALGOR *sig, int md_nid, int key_nid)

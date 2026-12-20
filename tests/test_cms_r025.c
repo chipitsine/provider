@@ -37,7 +37,7 @@
  * originator certificate are taken from the TK 26 test set
  * (encrypted_keyagree_a211.pem/_a221.pem, sender256_cert.pem).
  *
- * Needs the patched libcrypto (patches/openssl-4.0.3.patch:
+ * Needs the patched libcrypto (patches/openssl-*.patch:
  * KExp15 KTRI and KARI, content-mac, provider-only content ciphers
  * on decrypt).
  */

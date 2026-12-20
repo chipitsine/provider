@@ -88,7 +88,6 @@ sudo dnf install mingw64-gcc wine
 |---|---|
 | 4.1.1 | `patches/openssl-4.1.1.patch` |
 | 4.0.4 | `patches/openssl-4.0.4.patch` |
-| 4.0.3 | `patches/openssl-4.0.3.patch` |
 
 Патчи под новые версии OpenSSL добавляются в `patches/` по мере выхода
 этих версий. Что именно меняет каждый патч, описано в
