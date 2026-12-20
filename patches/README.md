@@ -598,6 +598,40 @@ gost-engine (`ASN1_PKEY_CTRL_CMS_SIGN`/`_PKCS7_SIGN`). В сертификата
 
 **Причина:** TS ищет дайджесты только в `OBJ_NAME`-таблице.
 
+### 9. Вызовы функций через указатель другого типа
+
+**Файлы:** `crypto/bio/ossl_core_bio.c`, `include/internal/bio.h`,
+`include/openssl/pem.h`.
+
+**Назначение:** убрать два места, где OpenSSL вызывает функцию через
+указатель несовместимого типа. Это неопределённое поведение, его ловит
+clang `-fsanitize=function` (входит в `-fsanitize=undefined` с clang 17).
+
+1. `ossl_core_bio_ctrl()` (функция ядра `OSSL_FUNC_BIO_CTRL` в таблице
+   `provider_core.c`) возвращала `long`, а тип в `core_dispatch.h` —
+   `int (*)(OSSL_CORE_BIO *, int, long, void *)`. Провайдер вызывал её
+   как функцию, возвращающую `int`. Теперь она возвращает `int` (явное
+   приведение результата `BIO_ctrl()`); значение, которое видит
+   провайдер, не меняется. В upstream открыт PR с тем же решением
+   (openssl/openssl#18584, с 2022 года).
+2. `IMPLEMENT_PEM_write[_cb]_{bio,fp}` передавали `i2d_<тип>` в
+   `PEM_ASN1_write[_bio]()` через приведение к `i2d_of_void *`. Теперь
+   макрос объявляет статическую функцию нужного типа
+   `int (const void *, unsigned char **)`, которая вызывает `i2d_<тип>`.
+   Затронуты все `PEM_write_bio_*`/`PEM_write_*` (сертификаты, запросы,
+   CRL, PKCS#7 и т. д.). Чтение (`PEM_read_*`) в 4.1 исправлено в
+   upstream; в 4.0.x его этот патч не меняет. В upstream аналогичный PR
+   (openssl/openssl#31641) закрыт без слияния: проверка
+   `-fsanitize=function` в OpenSSL отключена флагом компилятора
+   (openssl/openssl#31837).
+
+**Причина:** с этими правками провайдер и его тесты не вызывают такие
+места при проверке `-fsanitize=function`. Остальные такие вызовы в
+OpenSSL (методы расширений X.509v3, освобождение стеков, декодированных
+как SEQUENCE OF, `MD5_Update` провайдера `default`) правкой не
+устраняются; в CI OpenSSL собирается с `-fno-sanitize=function`
+(`.github/build-openssl.sh`).
+
 ## Файлы → группы
 
 Таблица — для патчей 4.0.x. В `openssl-4.1.1.patch` нет `apps/cms.c`,
@@ -612,6 +646,7 @@ gost-engine (`ASN1_PKEY_CTRL_CMS_SIGN`/`_PKCS7_SIGN`). В сертификата
 | `apps/ts.c` | 8 |
 | `crypto/asn1/a_verify.c` | 5 |
 | `crypto/asn1/x_algor.c` | 5, 7 |
+| `crypto/bio/ossl_core_bio.c` | 9 |
 | `crypto/cms/build.info` | 6 |
 | `crypto/cms/cms_enc.c` | 5, 6 |
 | `crypto/cms/cms_env.c` | 6 |
@@ -640,11 +675,13 @@ gost-engine (`ASN1_PKEY_CTRL_CMS_SIGN`/`_PKCS7_SIGN`). В сертификата
 | `fuzz/oids.txt` | 3 |
 | `include/crypto/asn1.h` | 7 |
 | `include/crypto/objects.h` | 5 |
+| `include/internal/bio.h` | 9 |
 | `include/internal/tlssigalgs.h` | 4 |
 | `include/openssl/cms.h.in` | 6 |
 | `include/openssl/evp.h` | 4 |
 | `include/openssl/obj_mac.h` | 3 |
 | `include/openssl/opensslv.h.in` | 0 |
+| `include/openssl/pem.h` | 9 |
 | `include/openssl/tls1.h` | 4 |
 | `ssl/record/methods/recmethod_local.h` | 4 |
 | `ssl/record/methods/tls13_meth.c` | 4 |
