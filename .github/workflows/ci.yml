@@ -23,9 +23,40 @@ jobs:
                     - compiler: clang
                       arch: arm64
                       os: ubuntu-24.04-arm
-        name: ${{ matrix.compiler }} (${{ matrix.arch }})
+                    - compiler: gcc
+                      arch: amd64
+                      os: ubuntu-latest
+                      sanitizer: asan
+                      cflags: -fsanitize=address -fno-omit-frame-pointer -g
+                      ldflags: -fsanitize=address
+                    - compiler: clang
+                      arch: amd64
+                      os: ubuntu-latest
+                      sanitizer: asan
+                      cflags: -fsanitize=address -fno-omit-frame-pointer -g
+                      ldflags: -fsanitize=address
+                    - compiler: gcc
+                      arch: amd64
+                      os: ubuntu-latest
+                      sanitizer: ubsan
+                      cflags: -fsanitize=undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -g
+                      ldflags: -fsanitize=undefined
+                    - compiler: clang
+                      arch: amd64
+                      os: ubuntu-latest
+                      sanitizer: ubsan
+                      cflags: -fsanitize=undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -g
+                      ldflags: -fsanitize=undefined
+        name: ${{ matrix.compiler }} (${{ matrix.arch }}${{ matrix.sanitizer && format(', {0}', matrix.sanitizer) || '' }})
         env:
             CC: ${{ matrix.compiler }}
+            CFLAGS: ${{ matrix.cflags }}
+            LDFLAGS: ${{ matrix.ldflags }}
+            # Reports go to files, not stderr: the tcl tests compare program output.
+            # No halt_on_error: the provider is built with -fno-sanitize-recover=all,
+            # so its own findings still abort; only the -fsanitize=function checks
+            # that build-openssl.sh makes recoverable in OpenSSL let it go on.
+            UBSAN_OPTIONS: ${{ matrix.sanitizer == 'ubsan' && format('print_stacktrace=1:log_path={0}/ubsan-logs/ubsan', github.workspace) || '' }}
         steps:
             - uses: actions/checkout@v5
 
@@ -34,9 +65,39 @@ jobs:
                 sudo apt install -y clang libtest2-suite-perl tcl
 
             - run: |
+                mkdir -p ubsan-logs
                 PREFIX=~/opt .github/build-openssl.sh
                 cmake -DOPENSSL_ROOT_DIR=~/opt .
                 make
                 
             - run: |
                 make tcl_tests
+
+            - name: UBSan reports
+              if: always() && matrix.sanitizer == 'ubsan'
+              run: |
+                shopt -s nullglob
+                logs=(ubsan-logs/ubsan.*)
+                if [ ${#logs[@]} -eq 0 ]; then
+                    echo "No UBSan reports"
+                    exit 0
+                fi
+                # Distinct reports, most frequent first
+                grep -h 'runtime error:' "${logs[@]}" | grep -v '/CMakeFiles/CMakeScratch/' | sed "s|$GITHUB_WORKSPACE/||" \
+                    | sort | uniq -c | sort -rn > ubsan-summary.txt
+                {
+                    echo '### UBSan reports (recoverable: -fsanitize=function in OpenSSL)'
+                    echo '```'
+                    cat ubsan-summary.txt
+                    echo '```'
+                } >> "$GITHUB_STEP_SUMMARY"
+                head -n 10 ubsan-summary.txt | while read -r n line; do
+                    echo "::warning title=UBSan (x$n)::$line"
+                done
+                # A provider function called through a pointer of another type is a
+                # provider bug: the "defined here" note names a file of the provider
+                if grep -h ': note: .* defined here' "${logs[@]}" \
+                        | grep -E "^$GITHUB_WORKSPACE/(source|tests)/"; then
+                    echo "::error title=UBSan::a provider function was called through a pointer of another type"
+                    exit 1
+                fi
