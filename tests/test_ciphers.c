@@ -945,7 +945,8 @@ static int test_acpkm_algid_section(void)
     return ret;
 }
 
-static void warn_if_untested(const EVP_CIPHER *ciph, void *provider)
+/* The callback type of EVP_CIPHER_do_all_provided(): EVP_CIPHER *, not const */
+static void warn_if_untested(EVP_CIPHER *ciph, void *provider)
 {
     const struct testcase *t;
 
@@ -967,9 +968,7 @@ static void warn_all_untested(void)
         OSSL_PROVIDER *prov;
 
         T(prov = OSSL_PROVIDER_load(NULL, "gost"));
-        EVP_CIPHER_do_all_provided(NULL,
-                                   (void (*)(EVP_CIPHER *, void *))warn_if_untested,
-                                   prov);
+        EVP_CIPHER_do_all_provided(NULL, warn_if_untested, prov);
 
         OSSL_PROVIDER_unload(prov);
     }

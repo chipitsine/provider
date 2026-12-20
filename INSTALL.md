@@ -87,7 +87,6 @@ supported OpenSSL version has its own patch:
 |---|---|
 | 4.1.1 | `patches/openssl-4.1.1.patch` |
 | 4.0.4 | `patches/openssl-4.0.4.patch` |
-| 4.0.3 | `patches/openssl-4.0.3.patch` |
 
 Patches for new OpenSSL versions are added to `patches/` as those
 versions come out. What each patch changes is described in

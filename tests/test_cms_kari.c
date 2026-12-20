@@ -13,7 +13,7 @@
  * CMS never picks KARI automatically -- for GOST keys
  * ossl_cms_pkey_get_ri_type() always resolves to KTRI, so this test
  * asks for KARI explicitly: CMS_add1_recipient(..., CMS_KEY_AGREE)
- * (patches/openssl-4.0.3.patch), bypassing CMS_encrypt()'s
+ * (patches/openssl-*.patch), bypassing CMS_encrypt()'s
  * automatic RecipientInfo-type dispatch entirely.
  *
  * For each of gost2012_256/gost2012_512, this test:
@@ -340,7 +340,7 @@ static int run_case(const char *label, const char *keytype,
      * default RecipientInfo type is KTRI, but crypto/cms/cms_env.c's
      * ossl_cms_pkey_is_ri_type_supported() also matches KARI for provider keys
      * whose key exchange context declares "algorithm-id" (cms_prov.c,
-     * patches/openssl-4.0.3.patch). The originator's public key is embedded
+     * patches/openssl-*.patch). The originator's public key is embedded
      * in the message (originatorKey), so no peer certificate is needed.
      * First with the recipient certificate (RecipientEncryptedKey matched by
      * issuerAndSerialNumber), then without it (every recipient is tried).

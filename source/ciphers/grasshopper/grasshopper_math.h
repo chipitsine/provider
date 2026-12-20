@@ -15,6 +15,7 @@
 extern "C" {
 #endif
 
+#include <string.h>
 #include "grasshopper_defines.h"
 
 #if defined(__SSE__) || defined(__SSE2__) || defined(__SSE2_MATH__) || defined(__SSE3__) || defined(__SSE_MATH__) \
@@ -60,7 +61,7 @@ extern "C" {
 
 static GRASSHOPPER_INLINE void grasshopper_zero128(grasshopper_w128_t* x) {
 #if(GRASSHOPPER_BITS == 8 || GRASSHOPPER_BITS == 16)
-    memset(&x, 0, sizeof(x));
+    memset(x, 0, sizeof(*x));
 #else
 		int i;
     for (i = 0; i < GRASSHOPPER_BIT_PARTS; i++) {
@@ -71,7 +72,7 @@ static GRASSHOPPER_INLINE void grasshopper_zero128(grasshopper_w128_t* x) {
 
 static GRASSHOPPER_INLINE void grasshopper_copy128(grasshopper_w128_t* to, const grasshopper_w128_t* from) {
 #if(GRASSHOPPER_BITS == 8 || GRASSHOPPER_BITS == 16)
-    __builtin_memcpy(&to, &from, sizeof(w128_t));
+    memcpy(to, from, sizeof(*to));
 #else
 		int i;
     for (i = 0; i < GRASSHOPPER_BIT_PARTS; i++) {
@@ -91,6 +92,23 @@ static GRASSHOPPER_INLINE void grasshopper_append128(grasshopper_w128_t* x, cons
         GRASSHOPPER_ACCESS_128_VALUE(*x, i) ^= GRASSHOPPER_ACCESS_128_VALUE(*y, i);
     }
 #endif
+}
+
+/*
+ * out = a ^ b on 16-byte buffers of any alignment (a, b and out may be the
+ * same buffer). The grasshopper_w128_t functions above require aligned
+ * blocks: accessing a member through a misaligned grasshopper_w128_t
+ * pointer is undefined, even byte by byte. memcpy() into locals compiles
+ * to unaligned loads and stores.
+ */
+static GRASSHOPPER_INLINE void grasshopper_xor128_bytes(unsigned char *out, const unsigned char *a,
+                                                        const unsigned char *b) {
+    grasshopper_w128_t x, y;
+
+    memcpy(&x, a, sizeof(x));
+    memcpy(&y, b, sizeof(y));
+    grasshopper_append128(&x, &y);
+    memcpy(out, &x, sizeof(x));
 }
 
 static GRASSHOPPER_INLINE void grasshopper_plus128(grasshopper_w128_t* result, const grasshopper_w128_t* x,

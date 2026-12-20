@@ -793,8 +793,13 @@ GOST_KEY *gost_ec_pub_decode_bio(PROVIDER_CTX *provctx, BIO *bp)
         return NULL;
     }
 
-    pub = ASN1_d2i_bio_of(X509_PUBKEY_INTERNAL,
-        X509_PUBKEY_INTERNAL_new, d2i_X509_PUBKEY_INTERNAL, bp, NULL);
+    /*
+     * Through the ASN1_ITEM, not ASN1_d2i_bio_of(): that macro has
+     * ASN1_d2i_bio() call d2i_X509_PUBKEY_INTERNAL() through a pointer of
+     * another type (d2i_of_void), which is undefined (clang
+     * -fsanitize=function)
+     */
+    pub = ASN1_item_d2i_bio(ASN1_ITEM_rptr(X509_PUBKEY_INTERNAL), bp, NULL);
     if (pub == NULL) {
         ERR_raise(ERR_LIB_EVP, EVP_R_DECODE_ERROR);
         return NULL;
@@ -912,7 +917,8 @@ int gost_ec_param_encode_bio(const GOST_KEY *key, BIO *bio)
     if (nid == NID_undef)
         return OSSL_ERR;
 
-    return ASN1_i2d_bio_of(ASN1_OBJECT, i2d_ASN1_OBJECT, bio, OBJ_nid2obj(nid));
+    /* Not ASN1_i2d_bio_of(): see gost_ec_pub_decode_bio() */
+    return ASN1_item_i2d_bio(ASN1_ITEM_rptr(ASN1_OBJECT), bio, OBJ_nid2obj(nid));
 }
 
 int internal_gost_ec_param_decode(GOST_KEY *key, BIO *bio)
